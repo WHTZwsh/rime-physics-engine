@@ -1,0 +1,295 @@
+import ctypes
+import os
+
+RIME_DYNAMIC = 0
+RIME_STATIC = 1
+RIME_KINEMATIC = 2
+
+
+class RimeContact(ctypes.Structure):
+    _fields_ = [
+        ("body_a", ctypes.c_uint32),
+        ("body_b", ctypes.c_uint32),
+        ("nx", ctypes.c_float),
+        ("ny", ctypes.c_float),
+        ("nz", ctypes.c_float),
+        ("px", ctypes.c_float),
+        ("py", ctypes.c_float),
+        ("pz", ctypes.c_float),
+        ("penetration", ctypes.c_float),
+        ("normal_impulse", ctypes.c_float),
+        ("tangent_impulse", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "normal": (self.nx, self.ny, self.nz),
+            "point": (self.px, self.py, self.pz),
+            "penetration": self.penetration,
+            "normal_impulse": self.normal_impulse,
+            "tangent_impulse": self.tangent_impulse,
+        }
+
+    def __repr__(self):
+        return "RimeContact(%r)" % self.to_dict()
+
+
+def _find_library():
+    env = os.environ.get("RIME_LIB")
+    here = os.path.dirname(os.path.abspath(__file__))
+    names = ["librime.so", "librime.dylib", "rime.dll"]
+    candidates = []
+    if env:
+        candidates.append(env)
+    for n in names:
+        candidates.append(os.path.join(here, n))
+        candidates.append(os.path.join(here, "..", "..", "target", "release", n))
+        candidates.append(os.path.join(here, "..", "..", "build", "lib", n))
+        candidates.append(n)
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    raise OSError("librime shared library not found, set RIME_LIB to its path")
+
+
+_lib = None
+
+
+def _configure(lib):
+    c_void_p = ctypes.c_void_p
+    c_float = ctypes.c_float
+    c_uint32 = ctypes.c_uint32
+    c_uint64 = ctypes.c_uint64
+    c_size_t = ctypes.c_size_t
+    pf = ctypes.POINTER(c_float)
+    lib.rime_version.restype = ctypes.c_char_p
+    lib.rime_version.argtypes = []
+    lib.rime_world_create.restype = c_void_p
+    lib.rime_world_create.argtypes = []
+    lib.rime_world_destroy.argtypes = [c_void_p]
+    lib.rime_world_set_gravity.argtypes = [c_void_p, c_float, c_float, c_float]
+    lib.rime_world_get_gravity.argtypes = [c_void_p, pf]
+    lib.rime_world_set_solver.argtypes = [c_void_p, c_uint32, c_uint32]
+    lib.rime_world_set_sleep_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_step.argtypes = [c_void_p, c_float]
+    lib.rime_world_add_sphere.argtypes = [c_void_p, c_float, c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_sphere.restype = c_uint32
+    lib.rime_world_add_box.argtypes = [c_void_p] + [c_float] * 11 + [c_uint32]
+    lib.rime_world_add_box.restype = c_uint32
+    lib.rime_world_remove_body.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_remove_body.restype = c_uint32
+    lib.rime_body_exists.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_exists.restype = c_uint32
+    lib.rime_world_body_count.argtypes = [c_void_p]
+    lib.rime_world_body_count.restype = c_uint32
+    lib.rime_world_memory_usage.argtypes = [c_void_p]
+    lib.rime_world_memory_usage.restype = c_size_t
+    lib.rime_world_event_count.argtypes = [c_void_p]
+    lib.rime_world_event_count.restype = c_uint32
+    lib.rime_world_get_event.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeContact)]
+    lib.rime_world_get_event.restype = c_uint32
+    lib.rime_world_contact_count.argtypes = [c_void_p]
+    lib.rime_world_contact_count.restype = c_uint32
+    lib.rime_world_get_contact.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeContact)]
+    lib.rime_world_get_contact.restype = c_uint32
+    lib.rime_body_set_position.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float]
+    lib.rime_body_get_position.argtypes = [c_void_p, c_uint32, pf]
+    lib.rime_body_set_rotation.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float, c_float]
+    lib.rime_body_get_rotation.argtypes = [c_void_p, c_uint32, pf]
+    lib.rime_body_set_velocity.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float]
+    lib.rime_body_get_velocity.argtypes = [c_void_p, c_uint32, pf]
+    lib.rime_body_set_angular_velocity.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float]
+    lib.rime_body_get_angular_velocity.argtypes = [c_void_p, c_uint32, pf]
+    lib.rime_body_set_friction.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_get_friction.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_friction.restype = c_float
+    lib.rime_body_set_restitution.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_get_restitution.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_restitution.restype = c_float
+    lib.rime_body_set_linear_damping.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_set_angular_damping.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_set_gravity_scale.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_apply_impulse.argtypes = [c_void_p, c_uint32] + [c_float] * 6
+    lib.rime_body_apply_force.argtypes = [c_void_p, c_uint32] + [c_float] * 6
+    lib.rime_body_set_user_data.argtypes = [c_void_p, c_uint32, c_uint64]
+    lib.rime_body_get_user_data.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_user_data.restype = c_uint64
+    lib.rime_body_get_mass.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_mass.restype = c_float
+    lib.rime_body_is_sleeping.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_is_sleeping.restype = c_uint32
+    lib.rime_body_wake.argtypes = [c_void_p, c_uint32]
+    return lib
+
+
+def load_library(path=None):
+    global _lib
+    if path is None and _lib is not None:
+        return _lib
+    lib = ctypes.CDLL(path or _find_library())
+    _configure(lib)
+    if path is None:
+        _lib = lib
+    return lib
+
+
+def version():
+    return load_library().rime_version().decode()
+
+
+class World:
+    def __init__(self, gravity=(0.0, -9.81, 0.0), library=None):
+        self._lib = load_library(library)
+        self._ptr = self._lib.rime_world_create()
+        if not self._ptr:
+            raise MemoryError("rime_world_create failed")
+        self.set_gravity(*gravity)
+
+    def close(self):
+        if self._ptr:
+            self._lib.rime_world_destroy(self._ptr)
+            self._ptr = None
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def _p(self):
+        if not self._ptr:
+            raise RuntimeError("world is closed")
+        return self._ptr
+
+    def set_gravity(self, x, y, z):
+        self._lib.rime_world_set_gravity(self._p(), x, y, z)
+
+    def gravity(self):
+        out = (ctypes.c_float * 3)()
+        self._lib.rime_world_get_gravity(self._p(), out)
+        return out[0], out[1], out[2]
+
+    def set_solver(self, velocity_iterations, position_iterations):
+        self._lib.rime_world_set_solver(self._p(), velocity_iterations, position_iterations)
+
+    def set_sleep_enabled(self, enabled):
+        self._lib.rime_world_set_sleep_enabled(self._p(), 1 if enabled else 0)
+
+    def step(self, dt):
+        self._lib.rime_world_step(self._p(), dt)
+
+    def add_sphere(self, radius, density, x, y, z, kind=RIME_DYNAMIC):
+        return self._lib.rime_world_add_sphere(self._p(), radius, density, x, y, z, kind)
+
+    def add_box(self, hx, hy, hz, density, x, y, z, quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_DYNAMIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_box(self._p(), hx, hy, hz, density, x, y, z, qw, qx, qy, qz, kind)
+
+    def remove_body(self, body):
+        return bool(self._lib.rime_world_remove_body(self._p(), body))
+
+    def exists(self, body):
+        return bool(self._lib.rime_body_exists(self._p(), body))
+
+    def body_count(self):
+        return self._lib.rime_world_body_count(self._p())
+
+    def memory_usage(self):
+        return self._lib.rime_world_memory_usage(self._p())
+
+    def event_count(self):
+        return self._lib.rime_world_event_count(self._p())
+
+    def get_event(self, index):
+        c = RimeContact()
+        return c.to_dict() if self._lib.rime_world_get_event(self._p(), index, ctypes.byref(c)) else None
+
+    def events(self):
+        return [self.get_event(i) for i in range(self.event_count())]
+
+    def contact_count(self):
+        return self._lib.rime_world_contact_count(self._p())
+
+    def get_contact(self, index):
+        c = RimeContact()
+        return c.to_dict() if self._lib.rime_world_get_contact(self._p(), index, ctypes.byref(c)) else None
+
+    def contacts(self):
+        return [self.get_contact(i) for i in range(self.contact_count())]
+
+    def _get(self, fn, body, n):
+        out = (ctypes.c_float * n)()
+        fn(self._p(), body, out)
+        return tuple(out[i] for i in range(n))
+
+    def position(self, body):
+        return self._get(self._lib.rime_body_get_position, body, 3)
+
+    def rotation(self, body):
+        return self._get(self._lib.rime_body_get_rotation, body, 4)
+
+    def velocity(self, body):
+        return self._get(self._lib.rime_body_get_velocity, body, 3)
+
+    def angular_velocity(self, body):
+        return self._get(self._lib.rime_body_get_angular_velocity, body, 3)
+
+    def set_position(self, body, x, y, z):
+        self._lib.rime_body_set_position(self._p(), body, x, y, z)
+
+    def set_rotation(self, body, qw, qx, qy, qz):
+        self._lib.rime_body_set_rotation(self._p(), body, qw, qx, qy, qz)
+
+    def set_velocity(self, body, vx, vy, vz):
+        self._lib.rime_body_set_velocity(self._p(), body, vx, vy, vz)
+
+    def set_angular_velocity(self, body, wx, wy, wz):
+        self._lib.rime_body_set_angular_velocity(self._p(), body, wx, wy, wz)
+
+    def set_friction(self, body, value):
+        self._lib.rime_body_set_friction(self._p(), body, value)
+
+    def friction(self, body):
+        return self._lib.rime_body_get_friction(self._p(), body)
+
+    def set_restitution(self, body, value):
+        self._lib.rime_body_set_restitution(self._p(), body, value)
+
+    def restitution(self, body):
+        return self._lib.rime_body_get_restitution(self._p(), body)
+
+    def set_linear_damping(self, body, value):
+        self._lib.rime_body_set_linear_damping(self._p(), body, value)
+
+    def set_angular_damping(self, body, value):
+        self._lib.rime_body_set_angular_damping(self._p(), body, value)
+
+    def set_gravity_scale(self, body, value):
+        self._lib.rime_body_set_gravity_scale(self._p(), body, value)
+
+    def apply_impulse(self, body, ix, iy, iz, px, py, pz):
+        self._lib.rime_body_apply_impulse(self._p(), body, ix, iy, iz, px, py, pz)
+
+    def apply_force(self, body, fx, fy, fz, px, py, pz):
+        self._lib.rime_body_apply_force(self._p(), body, fx, fy, fz, px, py, pz)
+
+    def set_user_data(self, body, value):
+        self._lib.rime_body_set_user_data(self._p(), body, value & 0xFFFFFFFFFFFFFFFF)
+
+    def user_data(self, body):
+        return self._lib.rime_body_get_user_data(self._p(), body)
+
+    def mass(self, body):
+        return self._lib.rime_body_get_mass(self._p(), body)
+
+    def is_sleeping(self, body):
+        return bool(self._lib.rime_body_is_sleeping(self._p(), body))
+
+    def wake(self, body):
+        self._lib.rime_body_wake(self._p(), body)

@@ -1,0 +1,409 @@
+use crate::body::{Body, BodyKind};
+use crate::math::{Quat, Vec3};
+use crate::world::{ContactInfo, World};
+
+static VERSION: &[u8] = b"0.1.0\0";
+
+#[inline]
+unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {
+    if w.is_null() {
+        None
+    } else {
+        Some(&mut *w)
+    }
+}
+
+#[inline]
+unsafe fn body_mut<'a>(w: *mut World, id: u32) -> Option<&'a mut Body> {
+    let wd = world(w)?;
+    let i = wd.body_index(id)?;
+    Some(&mut wd.bodies[i])
+}
+
+#[no_mangle]
+pub extern "C" fn rime_version() -> *const core::ffi::c_char {
+    VERSION.as_ptr() as *const core::ffi::c_char
+}
+
+#[no_mangle]
+pub extern "C" fn rime_world_create() -> *mut World {
+    Box::into_raw(Box::new(World::new()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_destroy(w: *mut World) {
+    if !w.is_null() {
+        drop(Box::from_raw(w));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_gravity(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) {
+        if x.is_finite() && y.is_finite() && z.is_finite() {
+            wd.gravity = Vec3::new(x, y, z);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_gravity(w: *mut World, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let g = world(w).map(|wd| wd.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
+    *out.add(0) = g.x;
+    *out.add(1) = g.y;
+    *out.add(2) = g.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_solver(w: *mut World, velocity_iterations: u32, position_iterations: u32) {
+    if let Some(wd) = world(w) {
+        wd.velocity_iterations = velocity_iterations.clamp(1, 64);
+        wd.position_iterations = position_iterations.min(32);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_sleep_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) {
+        wd.sleep_enabled = enabled != 0;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_step(w: *mut World, dt: f32) {
+    if let Some(wd) = world(w) {
+        wd.step(dt);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_sphere(
+    w: *mut World,
+    radius: f32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    kind: u32,
+) -> u32 {
+    match world(w) {
+        Some(wd) => wd.add_sphere(radius, density, Vec3::new(px, py, pz), BodyKind::from_u32(kind)),
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_box(
+    w: *mut World,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    match world(w) {
+        Some(wd) => wd.add_box(
+            Vec3::new(hx, hy, hz),
+            density,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_body(w: *mut World, id: u32) -> u32 {
+    match world(w) {
+        Some(wd) => wd.remove_body(id) as u32,
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_exists(w: *mut World, id: u32) -> u32 {
+    match world(w) {
+        Some(wd) => wd.body_index(id).is_some() as u32,
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_body_count(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.body_count() as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_memory_usage(w: *mut World) -> usize {
+    world(w).map(|wd| wd.memory_usage()).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_event_count(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.event_count() as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_event(w: *mut World, index: u32, out: *mut ContactInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    if let Some(wd) = world(w) {
+        if let Some(c) = wd.event(index as usize) {
+            *out = c;
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_contact_count(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.contact_count() as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_contact(w: *mut World, index: u32, out: *mut ContactInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    if let Some(wd) = world(w) {
+        if let Some(c) = wd.contact(index as usize) {
+            *out = c;
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_position(w: *mut World, id: u32, x: f32, y: f32, z: f32) {
+    if x.is_finite() && y.is_finite() && z.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.set_position(Vec3::new(x, y, z));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_position(w: *mut World, id: u32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let mut p = Vec3::ZERO;
+    if let Some(wd) = world(w) {
+        if let Some(i) = wd.body_index(id) {
+            p = wd.bodies[i].pos;
+        }
+    }
+    *out.add(0) = p.x;
+    *out.add(1) = p.y;
+    *out.add(2) = p.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_rotation(w: *mut World, id: u32, qw: f32, qx: f32, qy: f32, qz: f32) {
+    if qw.is_finite() && qx.is_finite() && qy.is_finite() && qz.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.set_rotation(Quat::new(qw, qx, qy, qz));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_rotation(w: *mut World, id: u32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let mut q = Quat::IDENTITY;
+    if let Some(wd) = world(w) {
+        if let Some(i) = wd.body_index(id) {
+            q = wd.bodies[i].rot;
+        }
+    }
+    *out.add(0) = q.w;
+    *out.add(1) = q.x;
+    *out.add(2) = q.y;
+    *out.add(3) = q.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_velocity(w: *mut World, id: u32, vx: f32, vy: f32, vz: f32) {
+    if vx.is_finite() && vy.is_finite() && vz.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.set_velocity(Vec3::new(vx, vy, vz));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_velocity(w: *mut World, id: u32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let mut v = Vec3::ZERO;
+    if let Some(wd) = world(w) {
+        if let Some(i) = wd.body_index(id) {
+            v = wd.bodies[i].vel;
+        }
+    }
+    *out.add(0) = v.x;
+    *out.add(1) = v.y;
+    *out.add(2) = v.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_angular_velocity(w: *mut World, id: u32, wx: f32, wy: f32, wz: f32) {
+    if wx.is_finite() && wy.is_finite() && wz.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.set_angular_velocity(Vec3::new(wx, wy, wz));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_angular_velocity(w: *mut World, id: u32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let mut v = Vec3::ZERO;
+    if let Some(wd) = world(w) {
+        if let Some(i) = wd.body_index(id) {
+            v = wd.bodies[i].ang_vel;
+        }
+    }
+    *out.add(0) = v.x;
+    *out.add(1) = v.y;
+    *out.add(2) = v.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_friction(w: *mut World, id: u32, friction: f32) {
+    if friction.is_finite() && friction >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.friction = friction;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_friction(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.friction).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_restitution(w: *mut World, id: u32, restitution: f32) {
+    if restitution.is_finite() && restitution >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.restitution = restitution;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_restitution(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.restitution).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_linear_damping(w: *mut World, id: u32, damping: f32) {
+    if damping.is_finite() && damping >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.linear_damping = damping;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_angular_damping(w: *mut World, id: u32, damping: f32) {
+    if damping.is_finite() && damping >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.angular_damping = damping;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_gravity_scale(w: *mut World, id: u32, scale: f32) {
+    if scale.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.gravity_scale = scale;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_apply_impulse(
+    w: *mut World,
+    id: u32,
+    ix: f32,
+    iy: f32,
+    iz: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+) {
+    if ix.is_finite() && iy.is_finite() && iz.is_finite() && px.is_finite() && py.is_finite() && pz.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.apply_impulse_at(Vec3::new(ix, iy, iz), Vec3::new(px, py, pz));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_apply_force(
+    w: *mut World,
+    id: u32,
+    fx: f32,
+    fy: f32,
+    fz: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+) {
+    if fx.is_finite() && fy.is_finite() && fz.is_finite() && px.is_finite() && py.is_finite() && pz.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.apply_force_at(Vec3::new(fx, fy, fz), Vec3::new(px, py, pz));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_user_data(w: *mut World, id: u32, data: u64) {
+    if let Some(b) = body_mut(w, id) {
+        b.user_data = data;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_user_data(w: *mut World, id: u32) -> u64 {
+    body_mut(w, id).map(|b| b.user_data).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_mass(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.mass).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_is_sleeping(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map(|b| b.sleeping as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_wake(w: *mut World, id: u32) {
+    if let Some(b) = body_mut(w, id) {
+        b.wake();
+    }
+}

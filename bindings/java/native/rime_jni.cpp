@@ -1,0 +1,207 @@
+#include <jni.h>
+#include "rime.h"
+
+static inline RimeWorld* W(jlong p) {
+    return reinterpret_cast<RimeWorld*>(static_cast<intptr_t>(p));
+}
+
+static inline void put_floats(JNIEnv* env, jfloatArray out, const float* src, jsize n) {
+    if (!out) return;
+    jsize len = env->GetArrayLength(out);
+    if (len < n) n = len;
+    if (n > 0) env->SetFloatArrayRegion(out, 0, n, src);
+}
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL Java_com_rime_physics_RimeNative_version(JNIEnv* env, jclass) {
+    return env->NewStringUTF(rime_version());
+}
+
+JNIEXPORT jlong JNICALL Java_com_rime_physics_RimeNative_createWorld(JNIEnv*, jclass) {
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(rime_world_create()));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_destroyWorld(JNIEnv*, jclass, jlong world) {
+    rime_world_destroy(W(world));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setGravity(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_gravity(W(world), x, y, z);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getGravity(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float g[3];
+    rime_world_get_gravity(W(world), g);
+    put_floats(env, out, g, 3);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setSolver(JNIEnv*, jclass, jlong world, jint vi, jint pi) {
+    rime_world_set_solver(W(world), static_cast<uint32_t>(vi), static_cast<uint32_t>(pi));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setSleepEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_sleep_enabled(W(world), enabled ? 1u : 0u);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_step(JNIEnv*, jclass, jlong world, jfloat dt) {
+    rime_world_step(W(world), dt);
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addSphere(JNIEnv*, jclass, jlong world, jfloat radius, jfloat density, jfloat x, jfloat y, jfloat z, jint kind) {
+    return static_cast<jint>(rime_world_add_sphere(W(world), radius, density, x, y, z, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addBox(JNIEnv*, jclass, jlong world, jfloat hx, jfloat hy, jfloat hz, jfloat density, jfloat x, jfloat y, jfloat z, jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_box(W(world), hx, hy, hz, density, x, y, z, qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeBody(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_world_remove_body(W(world), static_cast<uint32_t>(id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_bodyExists(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_exists(W(world), static_cast<uint32_t>(id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_bodyCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_body_count(W(world)));
+}
+
+JNIEXPORT jlong JNICALL Java_com_rime_physics_RimeNative_memoryUsage(JNIEnv*, jclass, jlong world) {
+    return static_cast<jlong>(rime_world_memory_usage(W(world)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_eventCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_event_count(W(world)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getEvent(JNIEnv* env, jclass, jlong world, jint index, jintArray ids, jfloatArray data) {
+    RimeContact c;
+    if (!rime_world_get_event(W(world), static_cast<uint32_t>(index), &c)) return JNI_FALSE;
+    if (ids && env->GetArrayLength(ids) >= 2) {
+        jint v[2] = {static_cast<jint>(c.body_a), static_cast<jint>(c.body_b)};
+        env->SetIntArrayRegion(ids, 0, 2, v);
+    }
+    if (data && env->GetArrayLength(data) >= 8) {
+        jfloat v[8] = {c.nx, c.ny, c.nz, c.px, c.py, c.pz, c.normal_impulse, c.tangent_impulse};
+        env->SetFloatArrayRegion(data, 0, 8, v);
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_contactCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_contact_count(W(world)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getContact(JNIEnv* env, jclass, jlong world, jint index, jintArray ids, jfloatArray data) {
+    RimeContact c;
+    if (!rime_world_get_contact(W(world), static_cast<uint32_t>(index), &c)) return JNI_FALSE;
+    if (ids && env->GetArrayLength(ids) >= 2) {
+        jint v[2] = {static_cast<jint>(c.body_a), static_cast<jint>(c.body_b)};
+        env->SetIntArrayRegion(ids, 0, 2, v);
+    }
+    if (data && env->GetArrayLength(data) >= 9) {
+        jfloat v[9] = {c.nx, c.ny, c.nz, c.px, c.py, c.pz, c.penetration, c.normal_impulse, c.tangent_impulse};
+        env->SetFloatArrayRegion(data, 0, 9, v);
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setPosition(JNIEnv*, jclass, jlong world, jint id, jfloat x, jfloat y, jfloat z) {
+    rime_body_set_position(W(world), static_cast<uint32_t>(id), x, y, z);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getPosition(JNIEnv* env, jclass, jlong world, jint id, jfloatArray out) {
+    float v[3];
+    rime_body_get_position(W(world), static_cast<uint32_t>(id), v);
+    put_floats(env, out, v, 3);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRotation(JNIEnv*, jclass, jlong world, jint id, jfloat qw, jfloat qx, jfloat qy, jfloat qz) {
+    rime_body_set_rotation(W(world), static_cast<uint32_t>(id), qw, qx, qy, qz);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getRotation(JNIEnv* env, jclass, jlong world, jint id, jfloatArray out) {
+    float v[4];
+    rime_body_get_rotation(W(world), static_cast<uint32_t>(id), v);
+    put_floats(env, out, v, 4);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setVelocity(JNIEnv*, jclass, jlong world, jint id, jfloat x, jfloat y, jfloat z) {
+    rime_body_set_velocity(W(world), static_cast<uint32_t>(id), x, y, z);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getVelocity(JNIEnv* env, jclass, jlong world, jint id, jfloatArray out) {
+    float v[3];
+    rime_body_get_velocity(W(world), static_cast<uint32_t>(id), v);
+    put_floats(env, out, v, 3);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAngularVelocity(JNIEnv*, jclass, jlong world, jint id, jfloat x, jfloat y, jfloat z) {
+    rime_body_set_angular_velocity(W(world), static_cast<uint32_t>(id), x, y, z);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getAngularVelocity(JNIEnv* env, jclass, jlong world, jint id, jfloatArray out) {
+    float v[3];
+    rime_body_get_angular_velocity(W(world), static_cast<uint32_t>(id), v);
+    put_floats(env, out, v, 3);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFriction(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_friction(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getFriction(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_friction(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRestitution(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_restitution(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getRestitution(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_restitution(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setLinearDamping(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_linear_damping(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAngularDamping(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_angular_damping(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setGravityScale(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_gravity_scale(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_applyImpulse(JNIEnv*, jclass, jlong world, jint id, jfloat ix, jfloat iy, jfloat iz, jfloat px, jfloat py, jfloat pz) {
+    rime_body_apply_impulse(W(world), static_cast<uint32_t>(id), ix, iy, iz, px, py, pz);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_applyForce(JNIEnv*, jclass, jlong world, jint id, jfloat fx, jfloat fy, jfloat fz, jfloat px, jfloat py, jfloat pz) {
+    rime_body_apply_force(W(world), static_cast<uint32_t>(id), fx, fy, fz, px, py, pz);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setUserData(JNIEnv*, jclass, jlong world, jint id, jlong value) {
+    rime_body_set_user_data(W(world), static_cast<uint32_t>(id), static_cast<uint64_t>(value));
+}
+
+JNIEXPORT jlong JNICALL Java_com_rime_physics_RimeNative_getUserData(JNIEnv*, jclass, jlong world, jint id) {
+    return static_cast<jlong>(rime_body_get_user_data(W(world), static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getMass(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_mass(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isSleeping(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_is_sleeping(W(world), static_cast<uint32_t>(id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_wake(JNIEnv*, jclass, jlong world, jint id) {
+    rime_body_wake(W(world), static_cast<uint32_t>(id));
+}
+
+}

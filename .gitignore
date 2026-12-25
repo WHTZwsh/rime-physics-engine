@@ -1,0 +1,11 @@
+/target
+/build
+*.o
+*.so
+*.dylib
+*.dll
+*.class
+*.log
+.DS_Store
+__pycache__/
+*.pyc

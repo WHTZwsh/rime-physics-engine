@@ -1,0 +1,364 @@
+#include <lua.h>
+#include <lauxlib.h>
+#include <string.h>
+#include "rime.h"
+
+#define WORLD_MT "rime.world"
+
+typedef struct LuaWorld {
+    RimeWorld* w;
+} LuaWorld;
+
+static LuaWorld* check_world(lua_State* L) {
+    return (LuaWorld*)luaL_checkudata(L, 1, WORLD_MT);
+}
+
+static int l_version(lua_State* L) {
+    lua_pushstring(L, rime_version());
+    return 1;
+}
+
+static int l_new_world(lua_State* L) {
+    LuaWorld* lw = (LuaWorld*)lua_newuserdatauv(L, sizeof(LuaWorld), 0);
+    lw->w = rime_world_create();
+    if (!lw->w) {
+        lua_pushnil(L);
+        return 1;
+    }
+    luaL_setmetatable(L, WORLD_MT);
+    return 1;
+}
+
+static int l_world_gc(lua_State* L) {
+    LuaWorld* lw = check_world(L);
+    if (lw->w) {
+        rime_world_destroy(lw->w);
+        lw->w = NULL;
+    }
+    return 0;
+}
+
+static int l_set_gravity(lua_State* L) {
+    rime_world_set_gravity(check_world(L)->w, (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+static int l_get_gravity(lua_State* L) {
+    float g[3];
+    rime_world_get_gravity(check_world(L)->w, g);
+    lua_pushnumber(L, g[0]);
+    lua_pushnumber(L, g[1]);
+    lua_pushnumber(L, g[2]);
+    return 3;
+}
+
+static int l_set_solver(lua_State* L) {
+    rime_world_set_solver(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3));
+    return 0;
+}
+
+static int l_set_sleep_enabled(lua_State* L) {
+    rime_world_set_sleep_enabled(check_world(L)->w, lua_toboolean(L, 2) ? 1u : 0u);
+    return 0;
+}
+
+static int l_step(lua_State* L) {
+    rime_world_step(check_world(L)->w, (float)luaL_checknumber(L, 2));
+    return 0;
+}
+
+static int l_add_sphere(lua_State* L) {
+    uint32_t id = rime_world_add_sphere(
+        check_world(L)->w,
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (uint32_t)luaL_optinteger(L, 7, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_box(lua_State* L) {
+    uint32_t id = rime_world_add_box(
+        check_world(L)->w,
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8),
+        (float)luaL_optnumber(L, 9, 1.0),
+        (float)luaL_optnumber(L, 10, 0.0),
+        (float)luaL_optnumber(L, 11, 0.0),
+        (float)luaL_optnumber(L, 12, 0.0),
+        (uint32_t)luaL_optinteger(L, 13, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_remove_body(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_body(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_exists(lua_State* L) {
+    lua_pushboolean(L, rime_body_exists(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_body_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_body_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_memory_usage(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_memory_usage(check_world(L)->w));
+    return 1;
+}
+
+static int push_contact(lua_State* L, const RimeContact* c) {
+    lua_createtable(L, 0, 11);
+    lua_pushinteger(L, (lua_Integer)c->body_a);
+    lua_setfield(L, -2, "a");
+    lua_pushinteger(L, (lua_Integer)c->body_b);
+    lua_setfield(L, -2, "b");
+    lua_pushnumber(L, c->nx);
+    lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, c->ny);
+    lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, c->nz);
+    lua_setfield(L, -2, "nz");
+    lua_pushnumber(L, c->px);
+    lua_setfield(L, -2, "px");
+    lua_pushnumber(L, c->py);
+    lua_setfield(L, -2, "py");
+    lua_pushnumber(L, c->pz);
+    lua_setfield(L, -2, "pz");
+    lua_pushnumber(L, c->penetration);
+    lua_setfield(L, -2, "penetration");
+    lua_pushnumber(L, c->normal_impulse);
+    lua_setfield(L, -2, "normal_impulse");
+    lua_pushnumber(L, c->tangent_impulse);
+    lua_setfield(L, -2, "tangent_impulse");
+    return 1;
+}
+
+static int l_event_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_event_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_get_event(lua_State* L) {
+    RimeContact c;
+    if (!rime_world_get_event(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), &c)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return push_contact(L, &c);
+}
+
+static int l_contact_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_contact_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_get_contact(lua_State* L) {
+    RimeContact c;
+    if (!rime_world_get_contact(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), &c)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return push_contact(L, &c);
+}
+
+static int l_set_position(lua_State* L) {
+    rime_body_set_position(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5));
+    return 0;
+}
+
+static int l_get_position(lua_State* L) {
+    float v[3];
+    rime_body_get_position(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), v);
+    lua_pushnumber(L, v[0]);
+    lua_pushnumber(L, v[1]);
+    lua_pushnumber(L, v[2]);
+    return 3;
+}
+
+static int l_set_rotation(lua_State* L) {
+    rime_body_set_rotation(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6));
+    return 0;
+}
+
+static int l_get_rotation(lua_State* L) {
+    float v[4];
+    rime_body_get_rotation(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), v);
+    lua_pushnumber(L, v[0]);
+    lua_pushnumber(L, v[1]);
+    lua_pushnumber(L, v[2]);
+    lua_pushnumber(L, v[3]);
+    return 4;
+}
+
+static int l_set_velocity(lua_State* L) {
+    rime_body_set_velocity(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5));
+    return 0;
+}
+
+static int l_get_velocity(lua_State* L) {
+    float v[3];
+    rime_body_get_velocity(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), v);
+    lua_pushnumber(L, v[0]);
+    lua_pushnumber(L, v[1]);
+    lua_pushnumber(L, v[2]);
+    return 3;
+}
+
+static int l_set_angular_velocity(lua_State* L) {
+    rime_body_set_angular_velocity(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5));
+    return 0;
+}
+
+static int l_get_angular_velocity(lua_State* L) {
+    float v[3];
+    rime_body_get_angular_velocity(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), v);
+    lua_pushnumber(L, v[0]);
+    lua_pushnumber(L, v[1]);
+    lua_pushnumber(L, v[2]);
+    return 3;
+}
+
+static int l_set_friction(lua_State* L) {
+    rime_body_set_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_friction(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_set_restitution(lua_State* L) {
+    rime_body_set_restitution(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_restitution(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_restitution(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_set_linear_damping(lua_State* L) {
+    rime_body_set_linear_damping(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_set_angular_damping(lua_State* L) {
+    rime_body_set_angular_damping(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_set_gravity_scale(lua_State* L) {
+    rime_body_set_gravity_scale(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_apply_impulse(lua_State* L) {
+    rime_body_apply_impulse(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2),
+        (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7), (float)luaL_checknumber(L, 8));
+    return 0;
+}
+
+static int l_apply_force(lua_State* L) {
+    rime_body_apply_force(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2),
+        (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7), (float)luaL_checknumber(L, 8));
+    return 0;
+}
+
+static int l_set_user_data(lua_State* L) {
+    rime_body_set_user_data(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (uint64_t)luaL_checkinteger(L, 3));
+    return 0;
+}
+
+static int l_get_user_data(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_body_get_user_data(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_get_mass(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_mass(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_is_sleeping(lua_State* L) {
+    lua_pushboolean(L, rime_body_is_sleeping(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_wake(lua_State* L) {
+    rime_body_wake(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2));
+    return 0;
+}
+
+static const luaL_Reg world_methods[] = {
+    {"set_gravity", l_set_gravity},
+    {"get_gravity", l_get_gravity},
+    {"set_solver", l_set_solver},
+    {"set_sleep_enabled", l_set_sleep_enabled},
+    {"step", l_step},
+    {"add_sphere", l_add_sphere},
+    {"add_box", l_add_box},
+    {"remove_body", l_remove_body},
+    {"exists", l_exists},
+    {"body_count", l_body_count},
+    {"memory_usage", l_memory_usage},
+    {"event_count", l_event_count},
+    {"get_event", l_get_event},
+    {"contact_count", l_contact_count},
+    {"get_contact", l_get_contact},
+    {"set_position", l_set_position},
+    {"get_position", l_get_position},
+    {"set_rotation", l_set_rotation},
+    {"get_rotation", l_get_rotation},
+    {"set_velocity", l_set_velocity},
+    {"get_velocity", l_get_velocity},
+    {"set_angular_velocity", l_set_angular_velocity},
+    {"get_angular_velocity", l_get_angular_velocity},
+    {"set_friction", l_set_friction},
+    {"get_friction", l_get_friction},
+    {"set_restitution", l_set_restitution},
+    {"get_restitution", l_get_restitution},
+    {"set_linear_damping", l_set_linear_damping},
+    {"set_angular_damping", l_set_angular_damping},
+    {"set_gravity_scale", l_set_gravity_scale},
+    {"apply_impulse", l_apply_impulse},
+    {"apply_force", l_apply_force},
+    {"set_user_data", l_set_user_data},
+    {"get_user_data", l_get_user_data},
+    {"get_mass", l_get_mass},
+    {"is_sleeping", l_is_sleeping},
+    {"wake", l_wake},
+    {NULL, NULL},
+};
+
+int luaopen_rime(lua_State* L) {
+    luaL_newmetatable(L, WORLD_MT);
+    lua_pushcfunction(L, l_world_gc);
+    lua_setfield(L, -2, "__gc");
+    lua_newtable(L);
+    luaL_setfuncs(L, world_methods, 0);
+    lua_setfield(L, -2, "__index");
+    lua_pop(L, 1);
+
+    lua_newtable(L);
+    lua_pushcfunction(L, l_version);
+    lua_setfield(L, -2, "version");
+    lua_pushcfunction(L, l_new_world);
+    lua_setfield(L, -2, "new_world");
+    return 1;
+}

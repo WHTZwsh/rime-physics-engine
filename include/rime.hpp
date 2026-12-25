@@ -1,0 +1,130 @@
+#ifndef RIME_HPP
+#define RIME_HPP
+
+#include "rime.h"
+#include <vector>
+
+namespace rime {
+
+struct Vec3 {
+    float x;
+    float y;
+    float z;
+};
+
+class World {
+public:
+    World() : w_(rime_world_create()) {}
+    explicit World(const Vec3& gravity) : w_(rime_world_create()) { set_gravity(gravity); }
+    ~World() { if (w_) rime_world_destroy(w_); }
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+    World(World&& other) noexcept : w_(other.w_) { other.w_ = nullptr; }
+    World& operator=(World&& other) noexcept {
+        if (this != &other) {
+            if (w_) rime_world_destroy(w_);
+            w_ = other.w_;
+            other.w_ = nullptr;
+        }
+        return *this;
+    }
+
+    RimeWorld* raw() const { return w_; }
+    void set_gravity(const Vec3& g) { rime_world_set_gravity(w_, g.x, g.y, g.z); }
+    Vec3 gravity() const {
+        float g[3];
+        rime_world_get_gravity(w_, g);
+        return {g[0], g[1], g[2]};
+    }
+    void set_solver(uint32_t velocity_iterations, uint32_t position_iterations) {
+        rime_world_set_solver(w_, velocity_iterations, position_iterations);
+    }
+    void set_sleep_enabled(bool enabled) { rime_world_set_sleep_enabled(w_, enabled ? 1u : 0u); }
+    void step(float dt) { rime_world_step(w_, dt); }
+
+    uint32_t add_sphere(float radius, float density, const Vec3& pos, RimeBodyKind kind = RIME_DYNAMIC) {
+        return rime_world_add_sphere(w_, radius, density, pos.x, pos.y, pos.z, static_cast<uint32_t>(kind));
+    }
+    uint32_t add_box(const Vec3& half, float density, const Vec3& pos, const float q[4], RimeBodyKind kind = RIME_DYNAMIC) {
+        return rime_world_add_box(w_, half.x, half.y, half.z, density, pos.x, pos.y, pos.z, q[0], q[1], q[2], q[3], static_cast<uint32_t>(kind));
+    }
+    uint32_t add_box(const Vec3& half, float density, const Vec3& pos, RimeBodyKind kind = RIME_DYNAMIC) {
+        return rime_world_add_box(w_, half.x, half.y, half.z, density, pos.x, pos.y, pos.z, 1.0f, 0.0f, 0.0f, 0.0f, static_cast<uint32_t>(kind));
+    }
+    bool remove_body(uint32_t id) { return rime_world_remove_body(w_, id) != 0; }
+
+    bool exists(uint32_t id) const { return rime_body_exists(w_, id) != 0; }
+    uint32_t body_count() const { return rime_world_body_count(w_); }
+    size_t memory_usage() const { return rime_world_memory_usage(w_); }
+
+    void set_position(uint32_t id, const Vec3& p) { rime_body_set_position(w_, id, p.x, p.y, p.z); }
+    Vec3 position(uint32_t id) const {
+        float v[3];
+        rime_body_get_position(w_, id, v);
+        return {v[0], v[1], v[2]};
+    }
+    void set_rotation(uint32_t id, float w, float x, float y, float z) { rime_body_set_rotation(w_, id, w, x, y, z); }
+    void rotation(uint32_t id, float out4[4]) const { rime_body_get_rotation(w_, id, out4); }
+    void set_velocity(uint32_t id, const Vec3& v) { rime_body_set_velocity(w_, id, v.x, v.y, v.z); }
+    Vec3 velocity(uint32_t id) const {
+        float v[3];
+        rime_body_get_velocity(w_, id, v);
+        return {v[0], v[1], v[2]};
+    }
+    void set_angular_velocity(uint32_t id, const Vec3& w) { rime_body_set_angular_velocity(w_, id, w.x, w.y, w.z); }
+    Vec3 angular_velocity(uint32_t id) const {
+        float v[3];
+        rime_body_get_angular_velocity(w_, id, v);
+        return {v[0], v[1], v[2]};
+    }
+
+    void set_friction(uint32_t id, float v) { rime_body_set_friction(w_, id, v); }
+    float friction(uint32_t id) const { return rime_body_get_friction(w_, id); }
+    void set_restitution(uint32_t id, float v) { rime_body_set_restitution(w_, id, v); }
+    float restitution(uint32_t id) const { return rime_body_get_restitution(w_, id); }
+    void set_linear_damping(uint32_t id, float v) { rime_body_set_linear_damping(w_, id, v); }
+    void set_angular_damping(uint32_t id, float v) { rime_body_set_angular_damping(w_, id, v); }
+    void set_gravity_scale(uint32_t id, float v) { rime_body_set_gravity_scale(w_, id, v); }
+
+    void apply_impulse(uint32_t id, const Vec3& impulse, const Vec3& point) {
+        rime_body_apply_impulse(w_, id, impulse.x, impulse.y, impulse.z, point.x, point.y, point.z);
+    }
+    void apply_force(uint32_t id, const Vec3& force, const Vec3& point) {
+        rime_body_apply_force(w_, id, force.x, force.y, force.z, point.x, point.y, point.z);
+    }
+
+    void set_user_data(uint32_t id, uint64_t data) { rime_body_set_user_data(w_, id, data); }
+    uint64_t user_data(uint32_t id) const { return rime_body_get_user_data(w_, id); }
+    float mass(uint32_t id) const { return rime_body_get_mass(w_, id); }
+    bool is_sleeping(uint32_t id) const { return rime_body_is_sleeping(w_, id) != 0; }
+    void wake(uint32_t id) { rime_body_wake(w_, id); }
+
+    std::vector<RimeContact> events() const {
+        std::vector<RimeContact> out;
+        uint32_t n = rime_world_event_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeContact c;
+            if (rime_world_get_event(w_, i, &c)) out.push_back(c);
+        }
+        return out;
+    }
+
+    std::vector<RimeContact> contacts() const {
+        std::vector<RimeContact> out;
+        uint32_t n = rime_world_contact_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeContact c;
+            if (rime_world_get_contact(w_, i, &c)) out.push_back(c);
+        }
+        return out;
+    }
+
+private:
+    RimeWorld* w_;
+};
+
+}
+
+#endif

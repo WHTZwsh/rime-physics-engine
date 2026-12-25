@@ -1,0 +1,90 @@
+#ifndef RIME_H
+#define RIME_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RIME_VERSION_MAJOR 0
+#define RIME_VERSION_MINOR 1
+#define RIME_VERSION_PATCH 0
+
+typedef enum RimeBodyKind {
+    RIME_DYNAMIC = 0,
+    RIME_STATIC = 1,
+    RIME_KINEMATIC = 2
+} RimeBodyKind;
+
+typedef struct RimeWorld RimeWorld;
+
+typedef struct RimeContact {
+    uint32_t body_a;
+    uint32_t body_b;
+    float nx;
+    float ny;
+    float nz;
+    float px;
+    float py;
+    float pz;
+    float penetration;
+    float normal_impulse;
+    float tangent_impulse;
+} RimeContact;
+
+const char* rime_version(void);
+
+RimeWorld* rime_world_create(void);
+void rime_world_destroy(RimeWorld* world);
+void rime_world_set_gravity(RimeWorld* world, float x, float y, float z);
+void rime_world_get_gravity(RimeWorld* world, float* out3);
+void rime_world_set_solver(RimeWorld* world, uint32_t velocity_iterations, uint32_t position_iterations);
+void rime_world_set_sleep_enabled(RimeWorld* world, uint32_t enabled);
+void rime_world_step(RimeWorld* world, float dt);
+
+uint32_t rime_world_add_sphere(RimeWorld* world, float radius, float density, float px, float py, float pz, uint32_t kind);
+uint32_t rime_world_add_box(RimeWorld* world, float hx, float hy, float hz, float density, float px, float py, float pz, float qw, float qx, float qy, float qz, uint32_t kind);
+uint32_t rime_world_remove_body(RimeWorld* world, uint32_t id);
+
+uint32_t rime_body_exists(RimeWorld* world, uint32_t id);
+uint32_t rime_world_body_count(RimeWorld* world);
+size_t rime_world_memory_usage(RimeWorld* world);
+
+uint32_t rime_world_event_count(RimeWorld* world);
+uint32_t rime_world_get_event(RimeWorld* world, uint32_t index, RimeContact* out);
+uint32_t rime_world_contact_count(RimeWorld* world);
+uint32_t rime_world_get_contact(RimeWorld* world, uint32_t index, RimeContact* out);
+
+void rime_body_set_position(RimeWorld* world, uint32_t id, float x, float y, float z);
+void rime_body_get_position(RimeWorld* world, uint32_t id, float* out3);
+void rime_body_set_rotation(RimeWorld* world, uint32_t id, float qw, float qx, float qy, float qz);
+void rime_body_get_rotation(RimeWorld* world, uint32_t id, float* out4);
+void rime_body_set_velocity(RimeWorld* world, uint32_t id, float vx, float vy, float vz);
+void rime_body_get_velocity(RimeWorld* world, uint32_t id, float* out3);
+void rime_body_set_angular_velocity(RimeWorld* world, uint32_t id, float wx, float wy, float wz);
+void rime_body_get_angular_velocity(RimeWorld* world, uint32_t id, float* out3);
+
+void rime_body_set_friction(RimeWorld* world, uint32_t id, float friction);
+float rime_body_get_friction(RimeWorld* world, uint32_t id);
+void rime_body_set_restitution(RimeWorld* world, uint32_t id, float restitution);
+float rime_body_get_restitution(RimeWorld* world, uint32_t id);
+void rime_body_set_linear_damping(RimeWorld* world, uint32_t id, float damping);
+void rime_body_set_angular_damping(RimeWorld* world, uint32_t id, float damping);
+void rime_body_set_gravity_scale(RimeWorld* world, uint32_t id, float scale);
+
+void rime_body_apply_impulse(RimeWorld* world, uint32_t id, float ix, float iy, float iz, float px, float py, float pz);
+void rime_body_apply_force(RimeWorld* world, uint32_t id, float fx, float fy, float fz, float px, float py, float pz);
+
+void rime_body_set_user_data(RimeWorld* world, uint32_t id, uint64_t data);
+uint64_t rime_body_get_user_data(RimeWorld* world, uint32_t id);
+float rime_body_get_mass(RimeWorld* world, uint32_t id);
+uint32_t rime_body_is_sleeping(RimeWorld* world, uint32_t id);
+void rime_body_wake(RimeWorld* world, uint32_t id);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

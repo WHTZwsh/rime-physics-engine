@@ -1,0 +1,189 @@
+use crate::math::{Mat3, Quat, Vec3};
+use crate::shape::Shape;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyKind {
+    Dynamic = 0,
+    Static = 1,
+    Kinematic = 2,
+}
+
+impl BodyKind {
+    pub fn from_u32(v: u32) -> BodyKind {
+        match v {
+            1 => BodyKind::Static,
+            2 => BodyKind::Kinematic,
+            _ => BodyKind::Dynamic,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Body {
+    pub handle: u32,
+    pub gen: u32,
+    pub alive: bool,
+    pub kind: BodyKind,
+    pub shape: Shape,
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub vel: Vec3,
+    pub ang_vel: Vec3,
+    pub force: Vec3,
+    pub torque: Vec3,
+    pub pseudo_vel: Vec3,
+    pub pseudo_ang_vel: Vec3,
+    pub mass: f32,
+    pub inv_mass: f32,
+    pub inv_inertia_local: Vec3,
+    pub inv_inertia_world: Mat3,
+    pub friction: f32,
+    pub restitution: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    pub gravity_scale: f32,
+    pub aabb_min: Vec3,
+    pub aabb_max: Vec3,
+    pub sleeping: bool,
+    pub sleep_time: f32,
+    pub user_data: u64,
+}
+
+impl Body {
+    pub fn new(shape: Shape, density: f32, pos: Vec3, rot: Quat, kind: BodyKind, handle: u32, gen: u32) -> Body {
+        let rot = rot.normalize();
+        let (mass, inv_mass) = match kind {
+            BodyKind::Dynamic => {
+                let m = (density.max(0.0) * shape.volume()).max(1e-4);
+                (m, 1.0 / m)
+            }
+            _ => (0.0, 0.0),
+        };
+        let inv_inertia_local = match kind {
+            BodyKind::Dynamic => {
+                let i = shape.inertia_diag(mass);
+                Vec3::new(
+                    if i.x > 1e-12 { 1.0 / i.x } else { 0.0 },
+                    if i.y > 1e-12 { 1.0 / i.y } else { 0.0 },
+                    if i.z > 1e-12 { 1.0 / i.z } else { 0.0 },
+                )
+            }
+            _ => Vec3::ZERO,
+        };
+        let mut b = Body {
+            handle,
+            gen,
+            alive: true,
+            kind,
+            shape,
+            pos,
+            rot,
+            vel: Vec3::ZERO,
+            ang_vel: Vec3::ZERO,
+            force: Vec3::ZERO,
+            torque: Vec3::ZERO,
+            pseudo_vel: Vec3::ZERO,
+            pseudo_ang_vel: Vec3::ZERO,
+            mass,
+            inv_mass,
+            inv_inertia_local,
+            inv_inertia_world: Mat3::ZERO,
+            friction: 0.5,
+            restitution: 0.2,
+            linear_damping: 0.01,
+            angular_damping: 0.02,
+            gravity_scale: 1.0,
+            aabb_min: pos,
+            aabb_max: pos,
+            sleeping: false,
+            sleep_time: 0.0,
+            user_data: 0,
+        };
+        b.update_inertia();
+        b.update_aabb();
+        b
+    }
+
+    #[inline]
+    pub fn update_inertia(&mut self) {
+        if self.kind == BodyKind::Dynamic && self.inv_mass > 0.0 {
+            let r = self.rot.to_mat3();
+            self.inv_inertia_world = Mat3::from_rot_diag(&r, self.inv_inertia_local);
+        } else {
+            self.inv_inertia_world = Mat3::ZERO;
+        }
+    }
+
+    #[inline]
+    pub fn update_aabb(&mut self) {
+        let ext = match self.shape {
+            Shape::Sphere { radius } => Vec3::splat(radius.abs()),
+            Shape::Box { half } => {
+                let r = self.rot.to_mat3().abs();
+                let h = half.abs();
+                Vec3::new(
+                    r.m[0][0] * h.x + r.m[0][1] * h.y + r.m[0][2] * h.z,
+                    r.m[1][0] * h.x + r.m[1][1] * h.y + r.m[1][2] * h.z,
+                    r.m[2][0] * h.x + r.m[2][1] * h.y + r.m[2][2] * h.z,
+                )
+            }
+        };
+        self.aabb_min = self.pos - ext;
+        self.aabb_max = self.pos + ext;
+    }
+
+    #[inline]
+    pub fn wake(&mut self) {
+        self.sleeping = false;
+        self.sleep_time = 0.0;
+    }
+
+    #[inline]
+    pub fn apply_impulse_at(&mut self, impulse: Vec3, point: Vec3) {
+        if self.inv_mass > 0.0 {
+            self.vel += impulse * self.inv_mass;
+            let r = point - self.pos;
+            self.ang_vel += self.inv_inertia_world.mul_vec(r.cross(impulse));
+        }
+        self.wake();
+    }
+
+    #[inline]
+    pub fn apply_force_at(&mut self, force: Vec3, point: Vec3) {
+        if self.inv_mass > 0.0 {
+            self.force += force;
+            let r = point - self.pos;
+            self.torque += r.cross(force);
+        }
+        self.wake();
+    }
+
+    #[inline]
+    pub fn set_position(&mut self, pos: Vec3) {
+        self.pos = pos;
+        self.pseudo_vel = Vec3::ZERO;
+        self.pseudo_ang_vel = Vec3::ZERO;
+        self.update_aabb();
+        self.wake();
+    }
+
+    #[inline]
+    pub fn set_rotation(&mut self, rot: Quat) {
+        self.rot = rot.normalize();
+        self.update_inertia();
+        self.update_aabb();
+        self.wake();
+    }
+
+    #[inline]
+    pub fn set_velocity(&mut self, vel: Vec3) {
+        self.vel = vel;
+        self.wake();
+    }
+
+    #[inline]
+    pub fn set_angular_velocity(&mut self, w: Vec3) {
+        self.ang_vel = w;
+        self.wake();
+    }
+}

@@ -1,0 +1,44 @@
+local rime = require("rime")
+
+local w = rime.new_world()
+w:set_sleep_enabled(false)
+local floor = w:add_box(50, 0.5, 50, 1000, 0, -0.5, 0, 1, 0, 0, 0, 1)
+w:set_friction(floor, 0.6)
+local ball = w:add_sphere(0.25, 1000, 0, 0.25, 0)
+w:set_friction(ball, 0.6)
+w:set_restitution(ball, 0)
+w:set_linear_damping(ball, 0)
+w:set_angular_damping(ball, 0)
+w:set_velocity(ball, 5, 0, 0)
+
+local events = 0
+for i = 1, 360 do
+    w:step(1 / 120)
+    events = events + w:event_count()
+end
+local vx, vy, vz = w:get_velocity(ball)
+local wx, wy, wz = w:get_angular_velocity(ball)
+local theory = 25 / 7
+print(string.format("rime-lua %s rolling vx=%.3f (theory %.3f) wz=%.3f mass=%.4f", rime.version(), vx, theory, wz, w:get_mass(ball)))
+print(string.format("events=%d contacts=%d bodies=%d memory=%d bytes", events, w:contact_count(), w:body_count(), w:memory_usage()))
+assert(math.abs(vx - theory) < 0.35, "vx=" .. vx)
+assert(math.abs(wz + vx / 0.25) < 0.6, "wz=" .. wz)
+assert(w:contact_count() >= 1)
+
+local bouncer = w:add_sphere(0.3, 1000, 1, 5, 2)
+w:set_restitution(bouncer, 0.85)
+w:set_user_data(bouncer, 99)
+local hit = false
+for i = 1, 480 do
+    w:step(1 / 240)
+    for e = 0, w:event_count() - 1 do
+        local ev = w:get_event(e)
+        if ev and (ev.a == bouncer or ev.b == bouncer) and ev.normal_impulse > 0 then
+            hit = true
+        end
+    end
+end
+print("bouncer hit=" .. tostring(hit) .. " user_data=" .. tostring(w:get_user_data(bouncer)) .. " exists=" .. tostring(w:exists(bouncer)))
+assert(hit and w:get_user_data(bouncer) == 99)
+assert(w:remove_body(bouncer) and not w:exists(bouncer))
+print("lua binding OK")
