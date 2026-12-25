@@ -421,7 +421,7 @@ typedef struct RimeContact {
 
 ## 9. 应用案例
 
-**Rime Breakout 3D**：一个使用本引擎（Android JNI 绑定）的 3D 打砖块游戏 —— 球体在真实重力下沿桌面滚动，与静态砖块、运动学挡板及侧壁发生库仑摩擦与恢复碰撞，砖块有多层耐久（1–3 HP），关卡与球速逐级提升。游戏为独立的闭源应用，不在本仓库内。
+**Rime Breakout 3D**：一个使用本引擎（Android JNI 绑定）的 3D 打砖块游戏 —— 球体在真实重力下沿桌面滚动，与静态砖块、运动学挡板及侧壁发生库仑摩擦与恢复碰撞，砖块有多层耐久（1–3 HP），关卡与球速逐级提升，支持 OpenGL ES 2.0 与 Vulkan 1.0 双渲染后端。游戏本体已完整开源至独立仓库：[WHTZwsh/rime-breakout-3d](https://github.com/WHTZwsh/rime-breakout-3d)。
 
 ---
 
