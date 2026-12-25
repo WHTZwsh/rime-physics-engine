@@ -2,7 +2,7 @@ use crate::body::{Body, BodyKind};
 use crate::math::{Quat, Vec3};
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.1.0\0";
+static VERSION: &[u8] = b"0.1.1\0";
 
 #[inline]
 unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {

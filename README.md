@@ -2,7 +2,7 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.1.0`
+- 版本：`0.1.1`
 - 许可证：MIT
 - 核心动态库体积：约 **392 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.14 MB**
 - Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；11 项物理回归测试全部通过
@@ -152,7 +152,7 @@ make android
 #       build/android/x86_64/librime_jni.so
 ```
 
-`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库。也可直接使用 Rust 产出的 `librime.so`（约 373 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
+`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库，并以 `-static-libstdc++` 静态链接 libc++。产物只依赖系统库 `libc.so / libm.so / libdl.so / liblog.so`，**不需要**额外打包 `libc++_shared.so`。也可直接使用 Rust 产出的 `librime.so`（约 373 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
 
 ---
 
@@ -361,7 +361,7 @@ typedef struct RimeContact {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.1.0"` 静态字符串 |
+| `rime_version()` | `"0.1.1"` 静态字符串 |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
