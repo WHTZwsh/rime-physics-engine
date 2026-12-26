@@ -2,10 +2,10 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.1.1`
+- 版本：`0.2.0`
 - 许可证：MIT
 - 核心动态库体积：约 **392 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.14 MB**
-- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；11 项物理回归测试全部通过
+- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；15 项物理回归测试全部通过
 
 ---
 
@@ -17,7 +17,7 @@
 | 动力学 | 半隐式（辛）欧拉积分、重力、外力 / 力矩、线 / 角阻尼、世界空间惯量张量 |
 | 碰撞检测 | 球-球；球-盒（面区域与 Voronoi 区域最近点）；盒-盒（15 轴 SAT + 参考面/入射面 Sutherland–Hodgman 裁剪 + 棱-棱最近点） |
 | 宽相 | 沿 X 轴的 Sweep-and-Prune（按 AABB 最小 x 排序后扫描，确定性顺序），O(n log n + k) |
-| 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；恢复系数偏置；分裂冲量（Split Impulse）位置修正 |
+| 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；恢复系数偏置；分裂冲量（Split Impulse）位置修正；热启动（Warm Starting，按法线 + 接触质心匹配上一子步冲量） |
 | 休眠 | 速度阈值 + 时间阈值自动休眠，动态 / 运动学刚体接触唤醒 |
 | 事件 | 每个子步记录“新接触对”事件（法向 / 切向冲量、接触点、法线）；步末提供接触快照 |
 | 材质 | 逐刚体 `friction`、`restitution`、`linear/angular damping`、`gravity_scale` |
@@ -66,13 +66,13 @@ rime-physics-engine/
 
 ### 3.1 积分器
 
-时间步被自动切分为不超过 `1/120 s` 的子步（`World::max_substeps = 8`，`max_substep_dt = 1/120`）。每个子步依次执行：外力积分 → 宽相 → 窄相 → 约束准备 → 速度求解 → 位置求解 → 事件记录 → 位置积分 → 休眠更新。
+时间步被自动切分为不超过 `1/120 s` 的子步（`World::max_substeps = 8`，`max_substep_dt = 1/120`）。每个子步依次执行：外力积分 → 宽相 → 窄相 → 约束准备 → 热启动 → 速度求解 → 位置求解 → 事件记录 → 缓存写入 → 位置积分 → 休眠更新。
 
 - 线速度：`v ← (v + (g · gravity_scale + F / m) Δt) / (1 + Δt · c_linear)`
 - 角速度：`ω ← (ω + I_w⁻¹ τ Δt) / (1 + Δt · c_angular)`，其中世界空间逆惯量 `I_w⁻¹ = R I_local⁻¹ Rᵀ`
 - 位置：`x ← x + (v + v_pseudo) Δt`；姿态：`q ← normalize(q + ½ Δt · (0, ω + ω_pseudo) ⊗ q)`
 - 惯量：球 `I = 2/5 m r²`；长方体 `I_xx = m/3 (h_y² + h_z²)`，其余轮换
-- 质量：`m = density × volume`（密度 ≤ 0 时取 `10⁻⁴ kg` 下限）；静态 / 运动学刚体 `1/m = 0`
+- 质量：`m = density × volume`；动态刚体要求 `density > 0` 且有限（非法输入由 `add_sphere` / `add_box` 返回 0 拒绝），静态 / 运动学刚体 `1/m = 0`
 
 ### 3.2 接触与求解
 
@@ -83,6 +83,7 @@ rime-physics-engine/
 - 库仑摩擦：沿两条正交切向分别求解，累计切向冲量钳制在 `[−μ j_n, +μ j_n]`
 - 位置修正使用**分裂冲量**：伪速度 `v_pseudo`、`ω_pseudo` 只参与位置积分，不向真实速度注入能量；`b_pos = min(β · max(pen − slop, 0) / Δt, 2.5 m/s)`，`β = 0.2`，`slop = 0.002 m`
 - 迭代次数：速度 10 次、位置 4 次（可通过 `rime_world_set_solver` 调整）
+- 热启动：每子步结束缓存每个流形的法线方向、法线冲量与双切向冲量；下一子步按刚体对（body index）与法线方向（`n_prev·n > 0.9`）、接触点质心与尺度匹配旧流形，并逐个接触点按 `ra` 就近匹配，将上一子步冲量预施加到刚体作为求解初值；接近速度 `< −1 m/s` 时丢弃旧冲量（避免首次撞入被旧冲量放大）。可通过 `World::warm_start_enabled` 关闭。8 层盒堆叠在 5 s 后顶点高度 7.48（关闭热启动会坍塌至 0.50 并漂移 6.85）
 - 休眠：线速度 `< 0.05 m/s` 且角速度 `< 0.1 rad/s` 持续 `0.5 s` 后休眠；被清醒的动态刚体或运动的运动学刚体接触时唤醒；`rime_body_set_velocity` / `apply_impulse` 等写入操作也会唤醒
 - 步内无堆分配：所有接触流形、事件、接触快照使用复用的 `Vec` 缓冲
 
@@ -110,7 +111,7 @@ rime-physics-engine/
 
 内存为 `rime_world_memory_usage()` 返回值：世界本身约 2.9 KB（含 2 个刚体时），随实体增长约 **0.8 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `pairs` / `manifolds` / `events` 缓冲全算在内）。
 
-回归测试（`cargo test --release`，11 项，0.16 s）：
+回归测试（`cargo test --release`，15 项，约 0.2 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -120,6 +121,8 @@ rime-physics-engine/
 - 30° 无摩擦斜面滑块加速度 `≈ g sin30°`，法向速度分量 < 0.15 m/s
 - 25° 斜面静摩擦（μ = 0.9）下盒子 2 秒位移 < 0.06 m
 - 休眠 / 唤醒、句柄销毁与槽位复用、60 体随机堆叠压力测试无 NaN / 无穿地
+- 热启动稳定性：8 层盒堆叠 5 s 后保持直立（关闭热启动会坍塌），且 `warm_start_enabled = false` 可正常关闭热启动
+- 密度校验：动态刚体 `density ≤ 0` 或非有限时 `add_sphere` / `add_box` 返回 0 拒绝创建
 
 ---
 
@@ -361,7 +364,7 @@ typedef struct RimeContact {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.1.1"` 静态字符串 |
+| `rime_version()` | `"0.2.0"` 静态字符串 |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -413,7 +416,7 @@ typedef struct RimeContact {
 - 无连续碰撞检测（CCD）：高速小物体在极大 `dt` 下可能穿透薄壁，建议 `dt ≤ 1/60` 并保证最小厚度大于单步位移。
 - 无关节、弹簧、软体、流体、布料。
 - 无滚动阻力（球在平面上会一直滚动 / 滑动到被摩擦耗尽）；无静态摩擦模型（静摩擦由速度求解器的库仑约束近似）。
-- 接触求解采用逐接触顺序冲量，没有热启动（warm starting），大型堆叠在极端压力下可能有轻微抖动；对 `≤ 10` 层堆叠实测稳定。
+- 接触求解采用逐接触顺序冲量；热启动按上一子步缓存（无持久接触流形与 feature id），高层堆叠在极端压力下仍可能有轻微抖动，对 `≤ 10` 层堆叠实测稳定。
 - 盒-盒窄相未实现持久接触流形缓存（无 feature id 匹配），高频接触下略增加 CPU 开销。
 - Android 绑定只提供 Java JNI；核心与 C ABI 不依赖 Android。
 
@@ -422,6 +425,16 @@ typedef struct RimeContact {
 ## 9. 应用案例
 
 **Rime Breakout 3D**：一个使用本引擎（Android JNI 绑定）的 3D 打砖块游戏 —— 球体在真实重力下沿桌面滚动，与静态砖块、运动学挡板及侧壁发生库仑摩擦与恢复碰撞，砖块有多层耐久（1–3 HP），关卡与球速逐级提升，支持 OpenGL ES 2.0 与 Vulkan 1.0 双渲染后端。游戏本体已完整开源至独立仓库：[WHTZwsh/rime-breakout-3d](https://github.com/WHTZwsh/rime-breakout-3d)。
+
+---
+
+## 9.1 更新记录
+
+### 0.2.0
+
+- 新增**热启动（Warm Starting）**：参照 Erin Catto《Fast and Simple Physics using Sequential Impulses》(GDC 2006) 与 Box2D 的累积冲量方法，在子步间缓存接触法向 / 切向冲量并在下一子步预施加；对法线方向、接触质心与接触点做匹配，高速撞入时丢弃缓存。8 层盒堆叠稳定性显著提升（5 s 后顶点高度 7.48 m / 横向漂移 0.28 m；关闭时坍塌至 0.50 m / 漂移 6.85 m）。可通过 `World::warm_start_enabled`（Rust）开关。
+- 修复 `add_sphere` / `add_box` 接受 `density ≤ 0` 或非有限密度创建动态刚体的问题：此前负密度被静默当作 0 并夹到 `10⁻⁴ kg` 的“幽灵刚体”（`1/m = 10000`），现返回 0 拒绝创建；静态 / 运动学刚体不受影响。
+- 新增 4 项回归测试（热启动堆叠对比、热启动关闭、密度校验），测试总数 11 → 15。
 
 ---
 

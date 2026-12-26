@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 1
+#define RIME_VERSION_MINOR 2
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {

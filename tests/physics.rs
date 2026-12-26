@@ -297,3 +297,79 @@ fn no_nan_under_stress() {
         assert!(b.pos.y > -1.0, "fell through floor: {:?}", b.pos);
     }
 }
+
+#[test]
+fn warm_starting_stabilizes_tall_stack() {
+    let build = |warm: bool| {
+        let mut w = World::new();
+        w.warm_start_enabled = warm;
+        floor(&mut w);
+        let mut ids = Vec::new();
+        for k in 0..8 {
+            ids.push(w.add_box(
+                Vec3::new(0.5, 0.5, 0.5),
+                50.0,
+                Vec3::new(0.0, 0.5 + k as f32, 0.0),
+                Quat::IDENTITY,
+                BodyKind::Dynamic,
+            ));
+        }
+        for _ in 0..600 {
+            w.step(1.0 / 120.0);
+        }
+        let top = w.body_index(*ids.last().unwrap()).unwrap();
+        (w.bodies[top].pos.y, w.bodies[top].pos.x.abs() + w.bodies[top].pos.z.abs())
+    };
+    let (cold_y, cold_drift) = build(false);
+    let (warm_y, warm_drift) = build(true);
+    assert!(warm_y > 7.0, "warm stack collapsed: y={}", warm_y);
+    assert!(warm_drift < 0.5, "warm stack drifted: {}", warm_drift);
+    assert!(cold_y < warm_y - 1.0, "cold stack unexpectedly stable: cold_y={} warm_y={}", cold_y, warm_y);
+    assert!(cold_drift > warm_drift * 2.0, "cold drift unexpectedly small: cold={} warm={}", cold_drift, warm_drift);
+}
+
+#[test]
+fn warm_start_can_be_disabled() {
+    let mut w = World::new();
+    w.warm_start_enabled = false;
+    floor(&mut w);
+    let b = w.add_sphere(0.5, 100.0, Vec3::new(0.0, 0.5, 0.0), BodyKind::Dynamic);
+    for _ in 0..240 {
+        w.step(1.0 / 120.0);
+    }
+    let i = w.body_index(b).unwrap();
+    assert!(w.bodies[i].pos.y > 0.45 && w.bodies[i].pos.y < 0.60, "y={}", w.bodies[i].pos.y);
+    assert!(w.bodies[i].vel.len() < 0.05, "vel={:?}", w.bodies[i].vel);
+}
+
+#[test]
+fn sleeping_body_wakes_with_fresh_aabb() {
+    let mut w = World::new();
+    floor(&mut w);
+    let a = w.add_box(Vec3::new(0.5, 0.5, 0.5), 50.0, Vec3::new(0.0, 0.5, 0.0), Quat::IDENTITY, BodyKind::Dynamic);
+    let ai = w.body_index(a).unwrap();
+    for _ in 0..600 {
+        w.step(1.0 / 120.0);
+    }
+    assert!(w.bodies[ai].sleeping, "body should be sleeping");
+    w.bodies[ai].set_position(Vec3::new(10.0, 0.5, 0.0));
+    w.bodies[ai].wake();
+    for _ in 0..60 {
+        w.step(1.0 / 120.0);
+    }
+    assert!(w.bodies[ai].aabb_min.x > 9.0 && w.bodies[ai].aabb_max.x < 11.0, "stale aabb {:?} {:?}", w.bodies[ai].aabb_min, w.bodies[ai].aabb_max);
+}
+
+#[test]
+fn non_positive_density_is_rejected() {
+    let mut w = World::new();
+    assert_eq!(w.add_sphere(0.5, 0.0, Vec3::ZERO, BodyKind::Dynamic), 0);
+    assert_eq!(w.add_sphere(0.5, -1.0, Vec3::ZERO, BodyKind::Dynamic), 0);
+    assert_eq!(w.add_sphere(0.5, f32::NAN, Vec3::ZERO, BodyKind::Dynamic), 0);
+    assert_eq!(w.add_box(Vec3::new(0.5, 0.5, 0.5), 0.0, Vec3::ZERO, Quat::IDENTITY, BodyKind::Dynamic), 0);
+    assert_eq!(w.add_box(Vec3::new(0.5, 0.5, 0.5), -3.0, Vec3::ZERO, Quat::IDENTITY, BodyKind::Dynamic), 0);
+    assert_eq!(w.add_box(Vec3::new(0.5, 0.5, 0.5), f32::INFINITY, Vec3::ZERO, Quat::IDENTITY, BodyKind::Dynamic), 0);
+    assert_eq!(w.body_count(), 0);
+    assert_ne!(w.add_sphere(0.5, 1.0, Vec3::ZERO, BodyKind::Dynamic), 0);
+    assert_ne!(w.add_sphere(0.5, 0.0, Vec3::ZERO, BodyKind::Static), 0);
+}

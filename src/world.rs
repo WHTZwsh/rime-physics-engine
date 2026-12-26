@@ -27,6 +27,7 @@ pub struct World {
     pub position_iterations: u32,
     pub max_substeps: u32,
     pub max_substep_dt: f32,
+    pub warm_start_enabled: bool,
     pub sleep_enabled: bool,
     order: Vec<u32>,
     pairs: Vec<(u32, u32)>,
@@ -36,6 +37,16 @@ pub struct World {
     prev_pairs: Vec<u64>,
     cur_pairs: Vec<u64>,
     pending_events: Vec<ContactInfo>,
+    cache: Vec<ContactCache>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ContactCache {
+    key: u64,
+    normal: Vec3,
+    used: bool,
+    points: [(Vec3, Vec3, [f32; 3]); crate::collide::MAX_CONTACTS],
+    count: usize,
 }
 
 impl World {
@@ -48,6 +59,7 @@ impl World {
             position_iterations: 4,
             max_substeps: 8,
             max_substep_dt: 1.0 / 120.0,
+            warm_start_enabled: true,
             sleep_enabled: true,
             order: Vec::new(),
             pairs: Vec::new(),
@@ -57,6 +69,7 @@ impl World {
             prev_pairs: Vec::new(),
             cur_pairs: Vec::new(),
             pending_events: Vec::new(),
+            cache: Vec::new(),
         }
     }
 
@@ -78,6 +91,9 @@ impl World {
         if !(radius > 0.0) || !radius.is_finite() || !density.is_finite() || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
             return 0;
         }
+        if kind == BodyKind::Dynamic && !(density > 0.0) {
+            return 0;
+        }
         self.add_body(Shape::Sphere { radius }, density, pos, Quat::IDENTITY, kind)
     }
 
@@ -87,6 +103,7 @@ impl World {
             || !half.y.is_finite()
             || !half.z.is_finite()
             || !density.is_finite()
+            || (kind == BodyKind::Dynamic && !(density > 0.0))
             || !pos.x.is_finite()
             || !pos.y.is_finite()
             || !pos.z.is_finite()
@@ -170,11 +187,60 @@ impl World {
         }
         self.build_manifolds();
         self.prepare(h);
+        self.warm_start();
         self.solve_velocity();
         self.solve_position();
         self.record_events();
+        self.store_cache();
         self.integrate_positions(h);
         self.update_sleep(h);
+    }
+
+    fn warm_start(&mut self) {
+        if !self.warm_start_enabled {
+            return;
+        }
+        let mcount = self.manifolds.len();
+        for mi in 0..mcount {
+            let mut m = self.manifolds[mi];
+            let ai = m.a as usize;
+            let bi = m.b as usize;
+            let n = m.normal;
+            for pi in 0..m.count {
+                let p = &mut m.points[pi];
+                if p.normal_impulse == 0.0 && p.tangent_impulse[0] == 0.0 && p.tangent_impulse[1] == 0.0 {
+                    continue;
+                }
+                let impulse = n * p.normal_impulse
+                    + m.tangent[0] * p.tangent_impulse[0]
+                    + m.tangent[1] * p.tangent_impulse[1];
+                apply_pair(&mut self.bodies, ai, bi, impulse, p.ra, p.rb);
+            }
+            self.manifolds[mi] = m;
+        }
+    }
+
+    fn store_cache(&mut self) {
+        let mut cache = core::mem::take(&mut self.cache);
+        cache.clear();
+        for m in &self.manifolds {
+            if m.count == 0 {
+                continue;
+            }
+            let mut c = ContactCache {
+                key: ((m.a as u64) << 32) | (m.b as u64),
+                normal: m.normal,
+                used: false,
+                points: [(Vec3::ZERO, Vec3::ZERO, [0.0, 0.0, 0.0]); crate::collide::MAX_CONTACTS],
+                count: m.count,
+            };
+            for pi in 0..m.count {
+                let p = &m.points[pi];
+                c.points[pi] = (p.ra, p.rb, [p.normal_impulse, p.tangent_impulse[0], p.tangent_impulse[1]]);
+            }
+            cache.push(c);
+        }
+        self.cache = cache;
     }
 
     fn integrate_forces(&mut self, h: f32) {
@@ -283,6 +349,7 @@ impl World {
         const MAX_BIAS: f32 = 2.5;
         let inv_h = 1.0 / h;
         let bodies = &self.bodies;
+        let cache = &mut self.cache;
         for m in &mut self.manifolds {
             let a = &bodies[m.a as usize];
             let b = &bodies[m.b as usize];
@@ -313,6 +380,76 @@ impl World {
                 p.normal_impulse = 0.0;
                 p.tangent_impulse = [0.0, 0.0];
                 p.pseudo_impulse = 0.0;
+            }
+            let key = ((m.a as u64) << 32) | (m.b as u64);
+            if self.warm_start_enabled && m.count > 0 {
+                let (mut ca, mut cn) = (Vec3::ZERO, 0.0f32);
+                for pi in 0..m.count {
+                    let p = &m.points[pi];
+                    ca += p.ra;
+                    cn += (p.ra - m.points[0].ra).len_sq();
+                }
+                ca = ca * (1.0 / m.count as f32);
+                cn = (cn / m.count as f32).sqrt().max(1.0e-3);
+                let mut best = usize::MAX;
+                let mut best_d = f32::MAX;
+                let mut best_scale = 1.0f32;
+                for ci in 0..cache.len() {
+                    let c = &cache[ci];
+                    if c.used || c.key != key || c.count == 0 || c.normal.dot(m.normal) <= 0.9 {
+                        continue;
+                    }
+                    let (mut pa, mut pn) = (Vec3::ZERO, 0.0f32);
+                    for qi in 0..c.count {
+                        pa += c.points[qi].0;
+                        pn += (c.points[qi].0 - c.points[0].0).len_sq();
+                    }
+                    pa = pa * (1.0 / c.count as f32);
+                    pn = (pn / c.count as f32).sqrt().max(1.0e-3);
+                    let dc = (ca - pa).len_sq() / cn.max(pn).powi(2);
+                    if dc < 0.25 && dc < best_d {
+                        best_d = dc;
+                        best = ci;
+                        best_scale = cn.max(pn);
+                    }
+                }
+                if best != usize::MAX {
+                    let c = &mut cache[best];
+                    c.used = true;
+                    let stabilizing = {
+                        let mut stable = true;
+                        for pi in 0..m.count {
+                            let p = &m.points[pi];
+                            let rv = (b.vel + b.ang_vel.cross(p.rb)) - (a.vel + a.ang_vel.cross(p.ra));
+                            if rv.dot(m.normal) < -1.0 {
+                                stable = false;
+                                break;
+                            }
+                        }
+                        stable
+                    };
+                    if stabilizing {
+                        for pi in 0..m.count {
+                            let p = &mut m.points[pi];
+                            let mut bi = usize::MAX;
+                            let mut bd = f32::MAX;
+                            for qi in 0..c.count {
+                                let d = (c.points[qi].0 - p.ra).len_sq();
+                                if d < bd {
+                                    bd = d;
+                                    bi = qi;
+                                }
+                            }
+                            if bi != usize::MAX && bd <= 0.25 * best_scale * best_scale {
+                                let old = c.points[bi].2;
+                                let n = old[0].max(0.0);
+                                let f = m.friction * n;
+                                p.normal_impulse = n;
+                                p.tangent_impulse = [old[1].clamp(-f, f), old[2].clamp(-f, f)];
+                            }
+                        }
+                    }
+                }
             }
         }
     }
