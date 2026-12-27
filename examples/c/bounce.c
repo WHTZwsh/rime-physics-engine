@@ -32,5 +32,37 @@ int main(void) {
     printf("apex after bounce: %.3f m (theory %.3f m)\n", peak, 0.5 + 0.81 * 3.5);
     printf("version=%s bodies=%u contacts=%u memory=%zu bytes\n", rime_version(), rime_world_body_count(w), rime_world_contact_count(w), rime_world_memory_usage(w));
     rime_world_destroy(w);
-    return bounces >= 3 ? 0 : 1;
+
+    RimeWorld* w2 = rime_world_create();
+    rime_world_set_gravity(w2, 0.0f, 0.0f, 0.0f);
+    rime_world_set_sleep_enabled(w2, 0);
+    uint32_t wall = rime_world_add_box(w2, 0.1f, 5.0f, 5.0f, 1000.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, RIME_STATIC);
+    rime_body_set_restitution(w2, wall, 1.0f);
+    uint32_t fast = rime_world_add_sphere(w2, 0.2f, 1.0f, -1.0f, 0.0f, 0.0f, RIME_DYNAMIC);
+    rime_body_set_restitution(w2, fast, 1.0f);
+    rime_body_set_linear_damping(w2, fast, 0.0f);
+    rime_body_set_ccd_enabled(w2, fast, 1);
+    rime_body_set_rolling_friction(w2, fast, 0.02f);
+    rime_body_set_static_friction(w2, fast, 0.8f);
+    rime_body_set_velocity(w2, fast, 200.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 4; ++i) rime_world_step(w2, 1.0f / 60.0f);
+    float fp[3], fv[3];
+    rime_body_get_position(w2, fast, fp);
+    rime_body_get_velocity(w2, fast, fv);
+    printf("ccd x=%.3f vx=%.3f ccd=%u crr=%.2f static=%.2f\n", fp[0], fv[0],
+           rime_body_get_ccd_enabled(w2, fast), rime_body_get_rolling_friction(w2, fast),
+           rime_body_get_static_friction(w2, fast));
+    int ok = fp[0] < -0.15f && fv[0] < 0.0f && rime_body_get_ccd_enabled(w2, fast) == 1;
+
+    uint32_t j1 = rime_world_add_sphere(w2, 0.3f, 1.0f, -1.0f, 4.0f, 0.0f, RIME_DYNAMIC);
+    uint32_t j2 = rime_world_add_sphere(w2, 0.3f, 1.0f, 1.0f, 4.0f, 0.0f, RIME_DYNAMIC);
+    uint32_t jh = rime_world_add_distance_joint(w2, j1, j2, 0, 0, 0, 0, 0, 0, 2.0f, 0.0f, 0.05f);
+    RimeJointInfo ji;
+    int got = rime_world_get_joint_info(w2, 0, &ji);
+    printf("joint handle=%u count=%u got=%d length=%.2f distance=%.2f\n",
+           jh, rime_world_joint_count(w2), got, ji.length, ji.distance);
+    ok = ok && jh != 0 && got == 1 && fabsf(ji.distance - 2.0f) < 0.05f
+         && rime_world_remove_distance_joint(w2, jh) == 1 && rime_world_joint_count(w2) == 0;
+    rime_world_destroy(w2);
+    return (bounces >= 3 && ok) ? 0 : 1;
 }

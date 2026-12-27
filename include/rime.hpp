@@ -85,6 +85,30 @@ public:
     void set_linear_damping(uint32_t id, float v) { rime_body_set_linear_damping(w_, id, v); }
     void set_angular_damping(uint32_t id, float v) { rime_body_set_angular_damping(w_, id, v); }
     void set_gravity_scale(uint32_t id, float v) { rime_body_set_gravity_scale(w_, id, v); }
+    void set_static_friction(uint32_t id, float v) { rime_body_set_static_friction(w_, id, v); }
+    float static_friction(uint32_t id) const { return rime_body_get_static_friction(w_, id); }
+    void set_rolling_friction(uint32_t id, float v) { rime_body_set_rolling_friction(w_, id, v); }
+    float rolling_friction(uint32_t id) const { return rime_body_get_rolling_friction(w_, id); }
+    void set_ccd_enabled(uint32_t id, bool enabled) { rime_body_set_ccd_enabled(w_, id, enabled ? 1u : 0u); }
+    bool ccd_enabled(uint32_t id) const { return rime_body_get_ccd_enabled(w_, id) != 0; }
+
+    uint32_t add_distance_joint(uint32_t a, uint32_t b, const Vec3& local_a, const Vec3& local_b,
+                                float length, float compliance = 0.0f, float damping = 0.0f) {
+        return rime_world_add_distance_joint(w_, a, b, local_a.x, local_a.y, local_a.z,
+                                             local_b.x, local_b.y, local_b.z, length, compliance, damping);
+    }
+    bool remove_distance_joint(uint32_t handle) { return rime_world_remove_distance_joint(w_, handle) != 0; }
+    uint32_t joint_count() const { return rime_world_joint_count(w_); }
+    std::vector<RimeJointInfo> joints() const {
+        std::vector<RimeJointInfo> out;
+        uint32_t n = rime_world_joint_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeJointInfo info;
+            if (rime_world_get_joint_info(w_, i, &info)) out.push_back(info);
+        }
+        return out;
+    }
 
     void apply_impulse(uint32_t id, const Vec3& impulse, const Vec3& point) {
         rime_body_apply_impulse(w_, id, impulse.x, impulse.y, impulse.z, point.x, point.y, point.z);

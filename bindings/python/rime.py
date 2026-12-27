@@ -36,6 +36,26 @@ class RimeContact(ctypes.Structure):
         return "RimeContact(%r)" % self.to_dict()
 
 
+class RimeJointInfo(ctypes.Structure):
+    _fields_ = [
+        ("body_a", ctypes.c_uint32),
+        ("body_b", ctypes.c_uint32),
+        ("length", ctypes.c_float),
+        ("distance", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "length": self.length,
+            "distance": self.distance,
+        }
+
+    def __repr__(self):
+        return "RimeJointInfo(%r)" % self.to_dict()
+
+
 def _find_library():
     env = os.environ.get("RIME_LIB")
     here = os.path.dirname(os.path.abspath(__file__))
@@ -121,6 +141,23 @@ def _configure(lib):
     lib.rime_body_is_sleeping.argtypes = [c_void_p, c_uint32]
     lib.rime_body_is_sleeping.restype = c_uint32
     lib.rime_body_wake.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_set_static_friction.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_get_static_friction.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_static_friction.restype = c_float
+    lib.rime_body_set_rolling_friction.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_get_rolling_friction.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_rolling_friction.restype = c_float
+    lib.rime_body_set_ccd_enabled.argtypes = [c_void_p, c_uint32, c_uint32]
+    lib.rime_body_get_ccd_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_ccd_enabled.restype = c_uint32
+    lib.rime_world_add_distance_joint.argtypes = [c_void_p, c_uint32, c_uint32] + [c_float] * 9
+    lib.rime_world_add_distance_joint.restype = c_uint32
+    lib.rime_world_remove_distance_joint.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_remove_distance_joint.restype = c_uint32
+    lib.rime_world_joint_count.argtypes = [c_void_p]
+    lib.rime_world_joint_count.restype = c_uint32
+    lib.rime_world_get_joint_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeJointInfo)]
+    lib.rime_world_get_joint_info.restype = c_uint32
     return lib
 
 
@@ -293,3 +330,40 @@ class World:
 
     def wake(self, body):
         self._lib.rime_body_wake(self._p(), body)
+
+    def set_static_friction(self, body, value):
+        self._lib.rime_body_set_static_friction(self._p(), body, value)
+
+    def static_friction(self, body):
+        return self._lib.rime_body_get_static_friction(self._p(), body)
+
+    def set_rolling_friction(self, body, value):
+        self._lib.rime_body_set_rolling_friction(self._p(), body, value)
+
+    def rolling_friction(self, body):
+        return self._lib.rime_body_get_rolling_friction(self._p(), body)
+
+    def set_ccd_enabled(self, body, enabled):
+        self._lib.rime_body_set_ccd_enabled(self._p(), body, 1 if enabled else 0)
+
+    def ccd_enabled(self, body):
+        return bool(self._lib.rime_body_get_ccd_enabled(self._p(), body))
+
+    def add_distance_joint(self, a, b, length, local_a=(0.0, 0.0, 0.0),
+                           local_b=(0.0, 0.0, 0.0), compliance=0.0, damping=0.0):
+        return self._lib.rime_world_add_distance_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2], length, compliance, damping)
+
+    def remove_distance_joint(self, handle):
+        return bool(self._lib.rime_world_remove_distance_joint(self._p(), handle))
+
+    def joint_count(self):
+        return self._lib.rime_world_joint_count(self._p())
+
+    def get_joint_info(self, index):
+        info = RimeJointInfo()
+        return info.to_dict() if self._lib.rime_world_get_joint_info(self._p(), index, ctypes.byref(info)) else None
+
+    def joints(self):
+        return [self.get_joint_info(i) for i in range(self.joint_count())]

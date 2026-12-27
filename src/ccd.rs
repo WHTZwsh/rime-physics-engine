@@ -1,0 +1,143 @@
+use crate::body::Body;
+use crate::math::{Quat, Vec3};
+use crate::shape::Shape;
+
+/// 连续碰撞检测（CCD）：扫掠球体 against 刚体，返回首次接触时间 t ∈ [0, 1]
+/// 以及从移动球指向目标体的单位法线。用于把子步按 TOI 切分，防止高速隧穿。
+pub fn sweep_sphere(pos: Vec3, radius: f32, disp: Vec3, target: &Body) -> Option<(f32, Vec3)> {
+    if disp.len_sq() <= 1e-14 || !(radius > 0.0) {
+        return None;
+    }
+    match target.shape {
+        Shape::Sphere { radius: br } => sweep_sphere_sphere(pos, radius, disp, target.pos, br),
+        Shape::Box { half } => sweep_sphere_box(pos, radius, disp, target.pos, target.rot, half),
+    }
+}
+
+fn sweep_sphere_sphere(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, br: f32) -> Option<(f32, Vec3)> {
+    let p = pos - center;
+    let r = radius + br;
+    let c = p.len_sq() - r * r;
+    if c <= 0.0 {
+        return Some((0.0, if p.len_sq() > 1e-12 { -p.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }));
+    }
+    let a = disp.len_sq();
+    let b = p.dot(disp);
+    let disc = b * b - a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let t = (-b - disc.sqrt()) / a;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let q = p + disp * t;
+    let n = if q.len_sq() > 1e-12 { -q.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+    Some((t, n))
+}
+
+fn sign(v: f32) -> f32 {
+    if v >= 0.0 { 1.0 } else { -1.0 }
+}
+
+/// 盒体有符号距离（局部坐标）：外部为正，内部为负。
+fn box_sdf(q: Vec3, half: Vec3) -> f32 {
+    let dx = q.x.abs() - half.x;
+    let dy = q.y.abs() - half.y;
+    let dz = q.z.abs() - half.z;
+    let ox = dx.max(0.0);
+    let oy = dy.max(0.0);
+    let oz = dz.max(0.0);
+    if ox > 0.0 || oy > 0.0 || oz > 0.0 {
+        (ox * ox + oy * oy + oz * oz).sqrt()
+    } else {
+        dx.max(dy).max(dz)
+    }
+}
+
+/// 盒体表面外法线（从盒指向查询点，局部坐标）。
+fn box_outward(q: Vec3, half: Vec3) -> Vec3 {
+    let dx = q.x.abs() - half.x;
+    let dy = q.y.abs() - half.y;
+    let dz = q.z.abs() - half.z;
+    let ox = dx.max(0.0);
+    let oy = dy.max(0.0);
+    let oz = dz.max(0.0);
+    if ox > 0.0 || oy > 0.0 || oz > 0.0 {
+        let v = Vec3::new(sign(q.x) * ox, sign(q.y) * oy, sign(q.z) * oz);
+        v.normalized()
+    } else if dx >= dy && dx >= dz {
+        Vec3::new(sign(q.x), 0.0, 0.0)
+    } else if dy >= dz {
+        Vec3::new(0.0, sign(q.y), 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, sign(q.z))
+    }
+}
+
+/// 射线与膨胀 AABB 的进入时间，返回 [0, 1] 内的下界。
+fn slab_enter(p: Vec3, v: Vec3, ext: Vec3) -> Option<f32> {
+    let mut tmin = 0.0f32;
+    let mut tmax = 1.0f32;
+    for i in 0..3 {
+        let pi = p.component(i);
+        let vi = v.component(i);
+        let e = ext.component(i);
+        if vi.abs() < 1e-9 {
+            if pi.abs() > e {
+                return None;
+            }
+        } else {
+            let mut t1 = (-e - pi) / vi;
+            let mut t2 = (e - pi) / vi;
+            if t1 > t2 {
+                core::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
+}
+
+fn sweep_sphere_box(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, rot: Quat, half: Vec3) -> Option<(f32, Vec3)> {
+    let inv = rot.conjugate();
+    let h = half.abs();
+    let p = inv.rotate(pos - center);
+    let v = inv.rotate(disp);
+    let f = |t: f32| box_sdf(p + v * t, h) - radius;
+    if f(0.0) <= 0.0 {
+        return Some((0.0, rot.rotate(-box_outward(p, h))));
+    }
+    // 线段两端都在盒外时仍可能穿洞，先以膨胀 AABB 求进入下界。
+    let mut lo = slab_enter(p, v, h + Vec3::splat(radius))?.max(0.0);
+    let mut hi = 1.0f32;
+    let mut found = false;
+    // 粗扫寻找第一次变号区间，再二分细化；迭代次数固定保证确定性。
+    for k in 0..12 {
+        let t = lo + (hi - lo) * (k as f32 / 12.0);
+        if f(t) <= 0.0 {
+            hi = t;
+            found = true;
+            break;
+        }
+        lo = t;
+    }
+    if !found {
+        return None;
+    }
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        if f(mid) <= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let n_local = -box_outward(p + v * hi, h);
+    let n = rot.rotate(n_local);
+    Some((hi, if n.len_sq() > 1e-12 { n.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }))
+}

@@ -1,5 +1,7 @@
 use crate::body::{Body, BodyKind};
+use crate::ccd::sweep_sphere;
 use crate::collide::{collide, Manifold};
+use crate::joint::{prepare_joint, solve_joint, DistanceJoint, JointInfo, JointSolverData};
 use crate::math::{Quat, Vec3};
 use crate::shape::Shape;
 
@@ -38,6 +40,9 @@ pub struct World {
     cur_pairs: Vec<u64>,
     pending_events: Vec<ContactInfo>,
     cache: Vec<ContactCache>,
+    joints: Vec<DistanceJoint>,
+    joint_free: Vec<u32>,
+    joint_data: Vec<JointSolverData>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -70,6 +75,9 @@ impl World {
             cur_pairs: Vec::new(),
             pending_events: Vec::new(),
             cache: Vec::new(),
+            joints: Vec::new(),
+            joint_free: Vec::new(),
+            joint_data: Vec::new(),
         }
     }
 
@@ -145,10 +153,121 @@ impl World {
             self.bodies[i].alive = false;
             self.bodies[i].gen = self.bodies[i].gen.wrapping_add(1);
             self.free.push(i as u32);
+            for j in &mut self.joints {
+                if j.alive && (j.body_a == handle || j.body_b == handle) {
+                    j.alive = false;
+                }
+            }
             true
         } else {
             false
         }
+    }
+
+    /// 距离关节：返回非 0 句柄表示成功；任一刚体失效、长度非法时返回 0。
+    pub fn add_distance_joint(
+        &mut self,
+        a: u32,
+        b: u32,
+        local_a: Vec3,
+        local_b: Vec3,
+        length: f32,
+        compliance: f32,
+        damping: f32,
+    ) -> u32 {
+        if a == b || self.body_index(a).is_none() || self.body_index(b).is_none() {
+            return 0;
+        }
+        if !length.is_finite() || length <= 0.0 || !compliance.is_finite() || compliance < 0.0
+            || !damping.is_finite() || damping < 0.0
+            || !local_a.x.is_finite() || !local_a.y.is_finite() || !local_a.z.is_finite()
+            || !local_b.x.is_finite() || !local_b.y.is_finite() || !local_b.z.is_finite()
+        {
+            return 0;
+        }
+        let (idx, gen) = if let Some(i) = self.joint_free.pop() {
+            (i as usize, self.joints[i as usize].gen)
+        } else {
+            if self.joints.len() > 65533 {
+                return 0;
+            }
+            (self.joints.len(), 0)
+        };
+        let handle = ((gen & 0xffff) << 16) | ((idx as u32) + 1);
+        if handle == 0 {
+            self.joint_free.push(idx as u32);
+            return 0;
+        }
+        let j = DistanceJoint {
+            handle,
+            gen,
+            body_a: a,
+            body_b: b,
+            local_a,
+            local_b,
+            length,
+            compliance,
+            damping: damping.min(1.0),
+            impulse: 0.0,
+            alive: true,
+        };
+        if idx == self.joints.len() {
+            self.joints.push(j);
+        } else {
+            self.joints[idx] = j;
+        }
+        for body in &mut self.bodies {
+            if body.alive && (body.handle == a || body.handle == b) {
+                body.wake();
+            }
+        }
+        handle
+    }
+
+    pub fn remove_distance_joint(&mut self, handle: u32) -> bool {
+        let low = handle & 0xffff;
+        if low == 0 {
+            return false;
+        }
+        let idx = (low - 1) as usize;
+        if let Some(j) = self.joints.get_mut(idx) {
+            if j.alive && j.handle == handle {
+                j.alive = false;
+                j.gen = j.gen.wrapping_add(1);
+                self.joint_free.push(idx as u32);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn joint_count(&self) -> usize {
+        self.joints.iter().filter(|j| j.alive).count()
+    }
+
+    pub fn joint_info(&self, i: usize) -> Option<JointInfo> {
+        let mut seen = 0;
+        for j in &self.joints {
+            if !j.alive {
+                continue;
+            }
+            if seen == i {
+                let ai = self.body_index(j.body_a)?;
+                let bi = self.body_index(j.body_b)?;
+                let a = &self.bodies[ai];
+                let b = &self.bodies[bi];
+                let pa = a.pos + a.rot.rotate(j.local_a);
+                let pb = b.pos + b.rot.rotate(j.local_b);
+                return Some(JointInfo {
+                    body_a: j.body_a,
+                    body_b: j.body_b,
+                    length: j.length,
+                    distance: (pb - pa).len(),
+                });
+            }
+            seen += 1;
+        }
+        None
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -162,9 +281,63 @@ impl World {
         let n = ((dt / self.max_substep_dt).ceil() as u32).clamp(1, self.max_substeps);
         let h = dt / n as f32;
         for _ in 0..n {
-            self.substep(h);
+            self.substep_ccd(h, 0);
         }
         self.snapshot_contacts();
+    }
+
+    /// 首次 TOI（单位秒），仅对启用 CCD 的动态球体生效。
+    fn first_toi(&self, h: f32) -> Option<f32> {
+        let mut best = h;
+        for (i, a) in self.bodies.iter().enumerate() {
+            if !a.alive || a.kind != BodyKind::Dynamic || a.sleeping || !a.ccd_enabled {
+                continue;
+            }
+            let radius = match a.shape {
+                Shape::Sphere { radius } => radius,
+                _ => continue,
+            };
+            let disp = a.vel * h;
+            if disp.len_sq() <= 1e-12 {
+                continue;
+            }
+            for (j, b) in self.bodies.iter().enumerate() {
+                if i == j || !b.alive {
+                    continue;
+                }
+                if a.sleeping && b.sleeping {
+                    continue;
+                }
+                if let Some((t, _)) = sweep_sphere(a.pos, radius, disp, b) {
+                    if t > 1e-4 && t < 1.0 {
+                        let secs = t * h;
+                        if secs < best {
+                            best = secs;
+                        }
+                    }
+                }
+            }
+        }
+        if best < h * (1.0 - 1e-4) {
+            Some(best)
+        } else {
+            None
+        }
+    }
+
+    fn substep_ccd(&mut self, h: f32, depth: u32) {
+        if depth < 4 {
+            if let Some(t) = self.first_toi(h) {
+                if t > 1e-5 && t < h - 1e-5 {
+                    // 略微越过 TOI 建立接触流形，随后按剩余时间继续求解。
+                    let first = (t + (h * 1e-4).min(h - t)).min(h);
+                    self.substep(first);
+                    self.substep_ccd(h - first, depth + 1);
+                    return;
+                }
+            }
+        }
+        self.substep(h);
     }
 
     fn substep(&mut self, h: f32) {
@@ -187,8 +360,10 @@ impl World {
         }
         self.build_manifolds();
         self.prepare(h);
+        self.prepare_joints(h);
         self.warm_start();
         self.solve_velocity();
+        self.apply_rolling_resistance();
         self.solve_position();
         self.record_events();
         self.store_cache();
@@ -454,6 +629,104 @@ impl World {
         }
     }
 
+    fn prepare_joints(&mut self, h: f32) {
+        self.joint_data.clear();
+        for ji in 0..self.joints.len() {
+            let mut j = self.joints[ji];
+            if !j.alive {
+                j.impulse = 0.0;
+                self.joints[ji] = j;
+                continue;
+            }
+            let ai = match self.body_index(j.body_a) {
+                Some(i) => i,
+                None => continue,
+            };
+            let bi = match self.body_index(j.body_b) {
+                Some(i) => i,
+                None => continue,
+            };
+            if let Some(d) = prepare_joint(&mut self.bodies, ai, bi, &mut j, ji, h) {
+                self.joints[ji].impulse = j.impulse;
+                self.joint_data.push(d);
+            } else {
+                j.impulse = 0.0;
+                self.joints[ji] = j;
+            }
+        }
+    }
+
+    fn solve_joints(&mut self) {
+        for i in 0..self.joint_data.len() {
+            let d = self.joint_data[i];
+            let ji = d.joint_index;
+            let mut imp = self.joints[ji].impulse;
+            solve_joint(&mut self.bodies, &d, &mut imp);
+            self.joints[ji].impulse = imp;
+        }
+    }
+
+    /// 滚动阻力：法向冲量作用线沿滚动方向前移 c = Crr * r，产生阻碍滚动的力矩冲量。
+    /// 纯滚动时接触点相对速度为零，改用两体质心相对切向速度判断滚动方向。
+    fn apply_rolling_resistance(&mut self) {
+        let mcount = self.manifolds.len();
+        for mi in 0..mcount {
+            let m = self.manifolds[mi];
+            if m.count == 0 {
+                continue;
+            }
+            let mut jn = 0.0f32;
+            let mut vt = Vec3::ZERO;
+            for p in &m.points[..m.count] {
+                jn += p.normal_impulse;
+                let rv = rel_vel(&self.bodies, m.a as usize, m.b as usize, p.ra, p.rb);
+                vt += rv - m.normal * rv.dot(m.normal);
+            }
+            if jn <= 1e-8 {
+                continue;
+            }
+            let mut vt = vt * (1.0 / m.count as f32);
+            if vt.len_sq() < 1e-8 {
+                let va = self.bodies[m.a as usize].vel;
+                let vb = self.bodies[m.b as usize].vel;
+                // 接触点相对速度为零（纯滚动）时，用质心相对切向速度作为滚动方向（b 相对 a）。
+                let rel = vb - va;
+                vt = rel - m.normal * rel.dot(m.normal);
+            }
+            if vt.len_sq() < 1e-8 {
+                continue;
+            }
+            let t_hat = vt.normalized();
+            let n = m.normal;
+            for side in 0..2 {
+                let idx = if side == 0 { m.a as usize } else { m.b as usize };
+                let b = &self.bodies[idx];
+                if b.kind != BodyKind::Dynamic || b.sleeping || !(b.rolling_friction > 0.0) {
+                    continue;
+                }
+                let r = if side == 0 { m.points[0].ra } else { m.points[0].rb };
+                let radius = r.len();
+                if radius <= 1e-6 {
+                    continue;
+                }
+                let c = b.rolling_friction.min(1.0) * radius;
+                let extra = (t_hat * c).cross(n * jn);
+                let sign = if side == 0 { -1.0 } else { 1.0 };
+                let dw = b.inv_inertia_world.mul_vec(extra) * sign;
+                if dw.len_sq() <= 1e-14 {
+                    continue;
+                }
+                let b = &mut self.bodies[idx];
+                let proj = b.ang_vel.dot(dw);
+                if proj >= 0.0 {
+                    continue;
+                }
+                let scale = (b.ang_vel.len() / dw.len()).min(1.0);
+                b.ang_vel += dw * scale;
+            }
+        }
+    }
+
     fn solve_velocity(&mut self) {
         let mcount = self.manifolds.len();
         for _ in 0..self.velocity_iterations {
@@ -474,8 +747,15 @@ impl World {
                         let t = m.tangent[ti];
                         let vt = rel_vel(&self.bodies, ai, bi, p.ra, p.rb).dot(t);
                         let djt = -vt * p.mass_t[ti];
-                        let max_f = m.friction * p.normal_impulse;
                         let old = p.tangent_impulse[ti];
+                        let static_limit = m.static_friction * p.normal_impulse;
+                        let kinetic_limit = m.friction * p.normal_impulse;
+                        // 静摩擦可完全锁住切向滑移；超出静摩擦上限后转为动摩擦。
+                        let max_f = if (old + djt).abs() <= static_limit {
+                            static_limit
+                        } else {
+                            kinetic_limit
+                        };
                         let new_t = (old + djt).clamp(-max_f, max_f);
                         let djt = new_t - old;
                         p.tangent_impulse[ti] = new_t;
@@ -484,6 +764,7 @@ impl World {
                 }
                 self.manifolds[mi] = m;
             }
+            self.solve_joints();
         }
     }
 
@@ -620,6 +901,9 @@ impl World {
             + self.manifolds.capacity() * core::mem::size_of::<Manifold>()
             + (self.contacts.capacity() + self.events.capacity() + self.pending_events.capacity()) * core::mem::size_of::<ContactInfo>()
             + (self.prev_pairs.capacity() + self.cur_pairs.capacity()) * 8
+            + self.joints.capacity() * core::mem::size_of::<DistanceJoint>()
+            + self.joint_free.capacity() * 4
+            + self.joint_data.capacity() * core::mem::size_of::<JointSolverData>()
     }
 }
 
@@ -679,7 +963,7 @@ fn pseudo_rel(bodies: &[Body], ai: usize, bi: usize, ra: Vec3, rb: Vec3) -> Vec3
 }
 
 #[inline]
-fn apply_pair(bodies: &mut [Body], ai: usize, bi: usize, impulse: Vec3, ra: Vec3, rb: Vec3) {
+pub(crate) fn apply_pair(bodies: &mut [Body], ai: usize, bi: usize, impulse: Vec3, ra: Vec3, rb: Vec3) {
     {
         let a = &mut bodies[ai];
         if a.inv_mass > 0.0 {

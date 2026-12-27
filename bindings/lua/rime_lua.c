@@ -305,6 +305,74 @@ static int l_wake(lua_State* L) {
     return 0;
 }
 
+static int l_set_static_friction(lua_State* L) {
+    rime_body_set_static_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_static_friction(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_static_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_set_rolling_friction(lua_State* L) {
+    rime_body_set_rolling_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_rolling_friction(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_rolling_friction(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_set_ccd_enabled(lua_State* L) {
+    rime_body_set_ccd_enabled(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), lua_toboolean(L, 3) ? 1u : 0u);
+    return 0;
+}
+
+static int l_get_ccd_enabled(lua_State* L) {
+    lua_pushboolean(L, rime_body_get_ccd_enabled(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_add_distance_joint(lua_State* L) {
+    uint32_t handle = rime_world_add_distance_joint(check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_optnumber(L, 5, 0.0), (float)luaL_optnumber(L, 6, 0.0), (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0), (float)luaL_optnumber(L, 9, 0.0), (float)luaL_optnumber(L, 10, 0.0),
+        (float)luaL_checknumber(L, 4), (float)luaL_optnumber(L, 11, 0.0), (float)luaL_optnumber(L, 12, 0.0));
+    lua_pushinteger(L, (lua_Integer)handle);
+    return 1;
+}
+
+static int l_remove_distance_joint(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_distance_joint(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_joint_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_joint_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_get_joint_info(lua_State* L) {
+    RimeJointInfo info;
+    if (!rime_world_get_joint_info(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), &info)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, (lua_Integer)info.body_a);
+    lua_setfield(L, -2, "a");
+    lua_pushinteger(L, (lua_Integer)info.body_b);
+    lua_setfield(L, -2, "b");
+    lua_pushnumber(L, info.length);
+    lua_setfield(L, -2, "length");
+    lua_pushnumber(L, info.distance);
+    lua_setfield(L, -2, "distance");
+    return 1;
+}
+
 static const luaL_Reg world_methods[] = {
     {"set_gravity", l_set_gravity},
     {"get_gravity", l_get_gravity},
@@ -343,6 +411,16 @@ static const luaL_Reg world_methods[] = {
     {"get_mass", l_get_mass},
     {"is_sleeping", l_is_sleeping},
     {"wake", l_wake},
+    {"set_static_friction", l_set_static_friction},
+    {"get_static_friction", l_get_static_friction},
+    {"set_rolling_friction", l_set_rolling_friction},
+    {"get_rolling_friction", l_get_rolling_friction},
+    {"set_ccd_enabled", l_set_ccd_enabled},
+    {"get_ccd_enabled", l_get_ccd_enabled},
+    {"add_distance_joint", l_add_distance_joint},
+    {"remove_distance_joint", l_remove_distance_joint},
+    {"joint_count", l_joint_count},
+    {"get_joint_info", l_get_joint_info},
     {NULL, NULL},
 };
 

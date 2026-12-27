@@ -46,6 +46,22 @@ def main():
         assert bounced and w.user_data(drop) == 42
         w.remove_body(drop)
         assert not w.exists(drop)
+
+        j1 = w.add_sphere(0.3, 1.0, -1.0, 4.0, 0.0)
+        j2 = w.add_sphere(0.3, 1.0, 1.0, 4.0, 0.0)
+        jh = w.add_distance_joint(j1, j2, 2.0)
+        assert jh != 0 and w.joint_count() == 1
+        info = w.get_joint_info(0)
+        assert info is not None and abs(info["distance"] - 2.0) < 0.05, info
+        assert w.remove_distance_joint(jh) and w.joint_count() == 0
+        w.set_static_friction(j1, 0.8)
+        w.set_rolling_friction(j1, 0.02)
+        w.set_ccd_enabled(j1, True)
+        assert abs(w.static_friction(j1) - 0.8) < 1e-6
+        assert abs(w.rolling_friction(j1) - 0.02) < 1e-6
+        assert w.ccd_enabled(j1)
+        print("0.3.0 algorithms: joint=%s ccd=%s rolling=%.2f static=%.2f" % (
+            info, w.ccd_enabled(j1), w.rolling_friction(j1), w.static_friction(j1)))
     print("python binding OK")
 
 

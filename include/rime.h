@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 2
+#define RIME_VERSION_MINOR 3
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
@@ -33,6 +33,13 @@ typedef struct RimeContact {
     float normal_impulse;
     float tangent_impulse;
 } RimeContact;
+
+typedef struct RimeJointInfo {
+    uint32_t body_a;
+    uint32_t body_b;
+    float length;
+    float distance;
+} RimeJointInfo;
 
 const char* rime_version(void);
 
@@ -82,6 +89,21 @@ uint64_t rime_body_get_user_data(RimeWorld* world, uint32_t id);
 float rime_body_get_mass(RimeWorld* world, uint32_t id);
 uint32_t rime_body_is_sleeping(RimeWorld* world, uint32_t id);
 void rime_body_wake(RimeWorld* world, uint32_t id);
+
+/* 0.3.0: 静/动摩擦分离、滚动阻力、连续碰撞检测（CCD）与距离关节 */
+void rime_body_set_static_friction(RimeWorld* world, uint32_t id, float friction);
+float rime_body_get_static_friction(RimeWorld* world, uint32_t id);
+void rime_body_set_rolling_friction(RimeWorld* world, uint32_t id, float crr);
+float rime_body_get_rolling_friction(RimeWorld* world, uint32_t id);
+void rime_body_set_ccd_enabled(RimeWorld* world, uint32_t id, uint32_t enabled);
+uint32_t rime_body_get_ccd_enabled(RimeWorld* world, uint32_t id);
+
+uint32_t rime_world_add_distance_joint(RimeWorld* world, uint32_t a, uint32_t b,
+    float lax, float lay, float laz, float lbx, float lby, float lbz,
+    float length, float compliance, float damping);
+uint32_t rime_world_remove_distance_joint(RimeWorld* world, uint32_t handle);
+uint32_t rime_world_joint_count(RimeWorld* world);
+uint32_t rime_world_get_joint_info(RimeWorld* world, uint32_t index, RimeJointInfo* out);
 
 #ifdef __cplusplus
 }

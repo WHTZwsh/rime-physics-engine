@@ -204,4 +204,57 @@ JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_wake(JNIEnv*, jclass, jl
     rime_body_wake(W(world), static_cast<uint32_t>(id));
 }
 
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setStaticFriction(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_static_friction(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getStaticFriction(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_static_friction(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRollingFriction(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_rolling_friction(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getRollingFriction(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_rolling_friction(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setCcdEnabled(JNIEnv*, jclass, jlong world, jint id, jboolean enabled) {
+    rime_body_set_ccd_enabled(W(world), static_cast<uint32_t>(id), enabled ? 1u : 0u);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getCcdEnabled(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_ccd_enabled(W(world), static_cast<uint32_t>(id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addDistanceJoint(JNIEnv*, jclass, jlong world,
+        jint a, jint b, jfloat lax, jfloat lay, jfloat laz, jfloat lbx, jfloat lby, jfloat lbz,
+        jfloat length, jfloat compliance, jfloat damping) {
+    return static_cast<jint>(rime_world_add_distance_joint(W(world), static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+        lax, lay, laz, lbx, lby, lbz, length, compliance, damping));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeDistanceJoint(JNIEnv*, jclass, jlong world, jint handle) {
+    return rime_world_remove_distance_joint(W(world), static_cast<uint32_t>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_jointCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_joint_count(W(world)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getJointInfo(JNIEnv* env, jclass, jlong world, jint index, jintArray ids, jfloatArray data) {
+    RimeJointInfo info;
+    if (!rime_world_get_joint_info(W(world), static_cast<uint32_t>(index), &info)) return JNI_FALSE;
+    if (ids && env->GetArrayLength(ids) >= 2) {
+        jint v[2] = {static_cast<jint>(info.body_a), static_cast<jint>(info.body_b)};
+        env->SetIntArrayRegion(ids, 0, 2, v);
+    }
+    if (data && env->GetArrayLength(data) >= 2) {
+        jfloat v[2] = {info.length, info.distance};
+        env->SetFloatArrayRegion(data, 0, 2, v);
+    }
+    return JNI_TRUE;
+}
+
 }

@@ -19,5 +19,31 @@ int main() {
     printf("rolling speed=%.3f m/s (theory 5*5/7=%.3f)\n", v.x, 25.0f / 7.0f);
     printf("omega_z=%.3f rad/s (rolling condition -v/r=%.3f)\n", omega.z, -v.x / 0.25f);
     printf("contacts=%zu events=%zu bodies=%u memory=%zu bytes\n", w.contacts().size(), w.events().size(), w.body_count(), w.memory_usage());
-    return std::fabs(v.x - 25.0f / 7.0f) < 0.35f && std::fabs(omega.z + v.x / 0.25f) < 0.6f ? 0 : 1;
+    bool base_ok = std::fabs(v.x - 25.0f / 7.0f) < 0.35f && std::fabs(omega.z + v.x / 0.25f) < 0.6f;
+
+    rime::World w2({0.0f, 0.0f, 0.0f});
+    w2.set_sleep_enabled(false);
+    uint32_t wall = w2.add_box({0.1f, 5.0f, 5.0f}, 1000.0f, {0.0f, 0.0f, 0.0f}, RIME_STATIC);
+    w2.set_restitution(wall, 1.0f);
+    uint32_t fast = w2.add_sphere(0.2f, 1.0f, {-1.0f, 0.0f, 0.0f});
+    w2.set_restitution(fast, 1.0f);
+    w2.set_linear_damping(fast, 0.0f);
+    w2.set_ccd_enabled(fast, true);
+    w2.set_rolling_friction(fast, 0.02f);
+    w2.set_static_friction(fast, 0.8f);
+    w2.set_velocity(fast, {200.0f, 0.0f, 0.0f});
+    for (int i = 0; i < 4; ++i) w2.step(1.0f / 60.0f);
+    rime::Vec3 fp = w2.position(fast);
+    rime::Vec3 fv = w2.velocity(fast);
+    printf("ccd x=%.3f vx=%.3f ccd=%d crr=%.2f static=%.2f\n", fp.x, fv.x,
+           w2.ccd_enabled(fast), w2.rolling_friction(fast), w2.static_friction(fast));
+    uint32_t j1 = w2.add_sphere(0.3f, 1.0f, {-1.0f, 4.0f, 0.0f});
+    uint32_t j2 = w2.add_sphere(0.3f, 1.0f, {1.0f, 4.0f, 0.0f});
+    uint32_t jh = w2.add_distance_joint(j1, j2, {0, 0, 0}, {0, 0, 0}, 2.0f, 0.0f, 0.05f);
+    auto joints = w2.joints();
+    printf("joint handle=%u count=%zu distance=%.3f\n", jh, joints.size(), joints.empty() ? 0.0f : joints[0].distance);
+    bool algo_ok = fp.x < -0.15f && fv.x < 0.0f && w2.ccd_enabled(fast)
+                   && jh != 0 && joints.size() == 1 && std::fabs(joints[0].distance - 2.0f) < 0.05f
+                   && w2.remove_distance_joint(jh) && w2.joint_count() == 0;
+    return base_ok && algo_ok ? 0 : 1;
 }

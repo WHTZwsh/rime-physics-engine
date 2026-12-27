@@ -1,8 +1,9 @@
 use crate::body::{Body, BodyKind};
+use crate::joint::JointInfo;
 use crate::math::{Quat, Vec3};
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.2.0\0";
+static VERSION: &[u8] = b"0.3.0\0";
 
 #[inline]
 unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {
@@ -406,4 +407,97 @@ pub unsafe extern "C" fn rime_body_wake(w: *mut World, id: u32) {
     if let Some(b) = body_mut(w, id) {
         b.wake();
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_static_friction(w: *mut World, id: u32, friction: f32) {
+    if friction.is_finite() && friction >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.static_friction = friction;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_static_friction(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.static_friction).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_rolling_friction(w: *mut World, id: u32, crr: f32) {
+    if crr.is_finite() && crr >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.rolling_friction = crr.min(1.0);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_rolling_friction(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.rolling_friction).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_ccd_enabled(w: *mut World, id: u32, enabled: u32) {
+    if let Some(b) = body_mut(w, id) {
+        b.ccd_enabled = enabled != 0;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_ccd_enabled(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map(|b| b.ccd_enabled as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_distance_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+    length: f32,
+    compliance: f32,
+    damping: f32,
+) -> u32 {
+    match world(w) {
+        Some(wd) => wd.add_distance_joint(
+            a,
+            b,
+            Vec3::new(lax, lay, laz),
+            Vec3::new(lbx, lby, lbz),
+            length,
+            compliance,
+            damping,
+        ),
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_distance_joint(w: *mut World, handle: u32) -> u32 {
+    world(w).map(|wd| wd.remove_distance_joint(handle) as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_joint_count(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.joint_count() as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_joint_info(w: *mut World, index: u32, out: *mut JointInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    if let Some(wd) = world(w) {
+        if let Some(info) = wd.joint_info(index as usize) {
+            *out = info;
+            return 1;
+        }
+    }
+    0
 }

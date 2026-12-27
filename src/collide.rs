@@ -42,11 +42,12 @@ pub struct Manifold {
     pub points: [ContactPoint; MAX_CONTACTS],
     pub count: usize,
     pub friction: f32,
+    pub static_friction: f32,
     pub restitution: f32,
 }
 
 impl Manifold {
-    pub fn new(a: u32, b: u32, normal: Vec3, friction: f32, restitution: f32) -> Manifold {
+    pub fn new(a: u32, b: u32, normal: Vec3, friction: f32, static_friction: f32, restitution: f32) -> Manifold {
         Manifold {
             a,
             b,
@@ -55,6 +56,7 @@ impl Manifold {
             points: [ContactPoint::ZERO; MAX_CONTACTS],
             count: 0,
             friction,
+            static_friction,
             restitution,
         }
     }
@@ -111,7 +113,15 @@ pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32) -> Option<Manifold> {
         (Shape::Box { half }, Shape::Sphere { radius }) => collide_box_sphere(a, b, *half, *radius),
         (Shape::Box { half: ha }, Shape::Box { half: hb }) => collide_box_box(a, b, *ha, *hb),
     }?;
-    let mut m = Manifold::new(ai, bi, raw.normal, (a.friction * b.friction).sqrt(), a.restitution.max(b.restitution));
+    let friction = (a.friction * b.friction).sqrt();
+    let static_friction = if a.static_friction > 0.0 || b.static_friction > 0.0 {
+        let sa = if a.static_friction > 0.0 { a.static_friction } else { a.friction };
+        let sb = if b.static_friction > 0.0 { b.static_friction } else { b.friction };
+        (sa * sb).sqrt().max(friction)
+    } else {
+        friction
+    };
+    let mut m = Manifold::new(ai, bi, raw.normal, friction, static_friction, a.restitution.max(b.restitution));
     for i in 0..raw.count {
         let (p, pen) = raw.points[i];
         m.points[i] = ContactPoint {

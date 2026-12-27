@@ -1,4 +1,5 @@
 import com.rime.physics.RimeContact;
+import com.rime.physics.RimeJoint;
 import com.rime.physics.RimeWorld;
 
 public final class RimeDemo {
@@ -40,6 +41,21 @@ public final class RimeDemo {
             System.out.println("bouncer hit=" + hit + " userData=" + w.getUserData(bouncer) + " exists=" + w.exists(bouncer));
             if (!hit || w.getUserData(bouncer) != 777L) throw new AssertionError("event or user data failed");
             if (!w.removeBody(bouncer) || w.exists(bouncer)) throw new AssertionError("remove failed");
+
+            int j1 = w.addSphere(0.3f, 1f, -1f, 4f, 0f);
+            int j2 = w.addSphere(0.3f, 1f, 1f, 4f, 0f);
+            int jh = w.addDistanceJoint(j1, j2, 2f);
+            if (jh == 0 || w.jointCount() != 1) throw new AssertionError("joint creation failed");
+            RimeJoint ji = w.getJointInfo(0);
+            if (ji == null || Math.abs(ji.distance - 2f) > 0.05f) throw new AssertionError("joint info failed");
+            if (!w.removeDistanceJoint(jh) || w.jointCount() != 0) throw new AssertionError("joint removal failed");
+            w.setStaticFriction(j1, 0.8f);
+            w.setRollingFriction(j1, 0.02f);
+            w.setCcdEnabled(j1, true);
+            if (Math.abs(w.getStaticFriction(j1) - 0.8f) > 1e-6f || Math.abs(w.getRollingFriction(j1) - 0.02f) > 1e-6f || !w.getCcdEnabled(j1)) {
+                throw new AssertionError("0.3.0 body parameters failed");
+            }
+            System.out.println("0.3.0 algorithms: joint=" + ji + " ccd=true rolling=0.02 static=0.8");
         }
         System.out.println("java binding OK");
     }

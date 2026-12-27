@@ -2,10 +2,10 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.2.0`
+- 版本：`0.3.0`
 - 许可证：MIT
-- 核心动态库体积：约 **392 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.14 MB**
-- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；15 项物理回归测试全部通过
+- 核心动态库体积：约 **400 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.16 MB**
+- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；21 项物理回归 / 新算法测试全部通过
 
 ---
 
@@ -16,11 +16,13 @@
 | 刚体 | 球体 `Sphere`、长方体 `Box`；动态 / 静态 / 运动学（Kinematic）三类刚体 |
 | 动力学 | 半隐式（辛）欧拉积分、重力、外力 / 力矩、线 / 角阻尼、世界空间惯量张量 |
 | 碰撞检测 | 球-球；球-盒（面区域与 Voronoi 区域最近点）；盒-盒（15 轴 SAT + 参考面/入射面 Sutherland–Hodgman 裁剪 + 棱-棱最近点） |
+| 连续碰撞检测（CCD） | 扫掠球对球体（解析二次方程）与旋转盒体（局部 SDF + 膨胀 AABB slab + 固定次数粗扫/二分）；按首次 TOI 递归切分子步，高速小球不穿透薄壁 |
 | 宽相 | 沿 X 轴的 Sweep-and-Prune（按 AABB 最小 x 排序后扫描，确定性顺序），O(n log n + k) |
-| 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；恢复系数偏置；分裂冲量（Split Impulse）位置修正；热启动（Warm Starting，按法线 + 接触质心匹配上一子步冲量） |
+| 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；静 / 动摩擦分离与滚动阻力；恢复系数偏置；分裂冲量（Split Impulse）位置修正；热启动（Warm Starting，按法线 + 接触质心匹配上一子步冲量） |
+| 关节 | 距离关节（刚性与柔度 + 阻尼、锚点局部坐标、warm starting、Baumgarte 稳定）；删除刚体自动失效相关关节 |
 | 休眠 | 速度阈值 + 时间阈值自动休眠，动态 / 运动学刚体接触唤醒 |
 | 事件 | 每个子步记录“新接触对”事件（法向 / 切向冲量、接触点、法线）；步末提供接触快照 |
-| 材质 | 逐刚体 `friction`、`restitution`、`linear/angular damping`、`gravity_scale` |
+| 材质 | 逐刚体 `friction`、`static_friction`、`rolling_friction`、`ccd_enabled`、`restitution`、`linear/angular damping`、`gravity_scale` |
 | 内存 | 槽位池 + 句柄代数（generation）防悬空句柄；稳态运行无堆分配；`memory_usage()` 可查询 |
 | 平台 | Linux / macOS / Windows（Rust 支持的目标）；Android（NDK 交叉编译，已产出 arm64-v8a / x86_64） |
 | 多语言 | C（`rime.h`）、C++（`rime.hpp`，RAII）、Python（`ctypes`）、Java / Android（JNI）、Lua 5.4（C 模块） |
@@ -40,6 +42,8 @@ rime-physics-engine/
 │   ├── shape.rs      Shape 与体积、转动惯量
 │   ├── body.rs       刚体状态与变换
 │   ├── collide.rs    窄相：球-球 / 球-盒 / 盒-盒 SAT + 裁剪
+│   ├── ccd.rs        连续碰撞检测：扫掠球对球 / 旋转盒
+│   ├── joint.rs      距离关节约束
 │   ├── world.rs      世界、宽相、求解器、休眠、事件
 │   ├── ffi.rs        C ABI 导出
 │   └── lib.rs
@@ -48,14 +52,15 @@ rime-physics-engine/
 │   └── rime.hpp      C++ RAII 封装（header-only）
 ├── bindings/
 │   ├── python/rime.py, example_bounce.py
-│   ├── java/src/com/rime/physics/{RimeNative,RimeWorld,RimeContact}.java
+│   ├── java/src/com/rime/physics/{RimeNative,RimeWorld,RimeContact,RimeJoint}.java
 │   ├── java/native/rime_jni.cpp
 │   ├── java/test/RimeDemo.java
 │   └── lua/rime_lua.c, example_bounce.lua
 ├── examples/
 │   ├── c/bounce.c, bench.c
 │   └── cpp/demo.cpp
-└── tests/physics.rs
+├── tests/physics.rs
+└── tests/algorithms.rs
 ```
 
 ---
@@ -97,6 +102,32 @@ rime-physics-engine/
 
 右手坐标系，Y 轴向上，SI 单位。四元数按 `(w, x, y, z)` 顺序传递，内部自动归一化。角度单位为弧度。
 
+### 3.5 连续碰撞检测（CCD）
+
+仅对 `ccd_enabled = true` 的动态球体启用（默认关闭，旧行为完全不变）。在每个子步求解前，对球体在整个子步位移 `Δx = v·h` 上扫掠所有其它刚体，求最早接触时间 TOI：
+
+- 球-球：解析二次方程 `|p + t·Δx|² = (r_A + r_B)²`，取 `[0, 1]` 内最小根。
+- 球-旋转盒：将起点与位移用 `q⁻¹` 转入盒体局部坐标，以盒体 SDF 减球半径定义符号距离 `f(t)`；先由膨胀 AABB slab 求进入下界，再以固定 12 段粗扫 + 18 次二分定位首次变号点，法线由盒体外法线转回世界坐标。固定迭代次数保证确定性。
+- 找到 `t ∈ (0, 1)` 时把子步按 `t·h` 切分：先积分到略越过 TOI 处建立接触流形并求解碰撞，再以剩余时间递归（深度上限 4）继续推进。
+
+`dt = 1/60 s`、球速 200 m/s 撞 0.2 m 薄墙时，离散检测直接隧穿至 `x > 0.5`，开启 CCD 后停在 `x < -0.15` 并以 `vx < 0` 反弹，同时发出接触事件。
+
+### 3.6 静 / 动摩擦分离与滚动阻力
+
+逐刚体新增 `static_friction`（默认 0，退化为旧库仑摩擦）与 `rolling_friction`（默认 0，即滚动阻力系数 Crr）：
+
+- 接触面静摩擦系数仅在一方显式设置时生效：`μ_s = √(μ_sA · μ_sB)`（未设置方用其动摩擦系数），并保证 `μ_s ≥ μ_d`，其中 `μ_d = √(μ_A μ_B)`。
+- 切向冲量求解时，若累计冲量 `|j_t + Δj_t| ≤ μ_s j_n`，静摩擦可完全锁住低速滑移；超过上限则降级为动摩擦上限 `μ_d j_n`。
+- 滚动阻力按经典法向力前移模型：接触法向冲量作用线沿滚动方向前移 `c = Crr · r`，产生阻碍滚动的角冲量 `ΔL = (t̂ · c) × (n · j_n)`，并按当前角速度模长限幅防止反转。纯滚动时接触点相对速度为零，滚动方向由两体质心相对切向速度判定。等效减速度 `≈ Crr · g`，长时间滚动自然减速至静止。
+
+### 3.7 距离关节约束
+
+`DistanceJoint` 约束两个刚体局部锚点 `local_a`、`local_b` 之间的世界距离 `length`，支持刚性（`compliance = 0`）与弹性（柔度 `compliance > 0`）+ 阻尼 `damping`：
+
+- 有效质量倒数 `k = 1/m_A + 1/m_B + (r_A×n)·I_A⁻¹(r_A×n) + (r_B×n)·I_B⁻¹(r_B×n)`，柔度松弛 `soft = compliance / h²`，求解质量 `mass = 1/(k + soft)`。
+- 速度偏置 `bias = clamp(-(β/h)(dist − length) − damping·v_n, −2/h, 2/h)`，`β = 0.2`；顺序冲量增量 `Δλ = (bias − v_n − soft·λ)·mass`，累计冲量 `λ` 跨子步 warm starting。
+- 刚性时 `soft = 0` 退化为 Baumgarte 距离约束；弹性时 `λ` 松弛允许外力拉伸，平衡伸长与关节力成正比。删除任一刚体时自动失效相关关节。
+
 ---
 
 ## 4. 性能与内存（实测）
@@ -105,13 +136,13 @@ rime-physics-engine/
 
 | 动态刚体数 | 接触数 | 平均耗时 / 步 | 实时倍率 | 内存占用 |
 | --- | --- | --- | --- | --- |
-| 60（40 球 + 20 盒） | 22 | 0.232 ms | ≈ 72× | 63 KB |
-| 300（200 球 + 100 盒） | 281 | 1.149 ms | ≈ 15× | 332 KB |
-| 800（600 球 + 200 盒） | 846 | 1.808 ms | ≈ 9× | 673 KB |
+| 60（40 球 + 20 盒） | 21 | 0.267 ms | ≈ 62× | 64 KB |
+| 300（200 球 + 100 盒） | 272 | 1.454 ms | ≈ 11× | 336 KB |
+| 800（600 球 + 200 盒） | 805 | 2.498 ms | ≈ 7× | 681 KB |
 
-内存为 `rime_world_memory_usage()` 返回值：世界本身约 2.9 KB（含 2 个刚体时），随实体增长约 **0.8 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `pairs` / `manifolds` / `events` 缓冲全算在内）。
+内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.85 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节默认关闭，未启用时仅在原循环上增加一次布尔判断。
 
-回归测试（`cargo test --release`，15 项，约 0.2 s）：
+回归测试（`cargo test --release`，21 项，约 0.2 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -123,6 +154,7 @@ rime-physics-engine/
 - 休眠 / 唤醒、句柄销毁与槽位复用、60 体随机堆叠压力测试无 NaN / 无穿地
 - 热启动稳定性：8 层盒堆叠 5 s 后保持直立（关闭热启动会坍塌），且 `warm_start_enabled = false` 可正常关闭热启动
 - 密度校验：动态刚体 `density ≤ 0` 或非有限时 `add_sphere` / `add_box` 返回 0 拒绝创建
+- 新算法 6 项（`tests/algorithms.rs`）：高速 CCD 防薄壁隧穿（含旋转盒体）、滚动阻力耗散、静摩擦锁止低速滑动、刚性 / 柔度距离关节与删除失效、以及 180 步组合场景逐位确定性
 
 ---
 
@@ -155,7 +187,7 @@ make android
 #       build/android/x86_64/librime_jni.so
 ```
 
-`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库，并以 `-static-libstdc++` 静态链接 libc++。产物只依赖系统库 `libc.so / libm.so / libdl.so / liblog.so`，**不需要**额外打包 `libc++_shared.so`。也可直接使用 Rust 产出的 `librime.so`（约 373 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
+`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库，并以 `-static-libstdc++` 静态链接 libc++。产物只依赖系统库 `libc.so / libm.so / libdl.so / liblog.so`，**不需要**额外打包 `libc++_shared.so`。也可直接使用 Rust 产出的 `librime.so`（约 400 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
 
 ---
 
@@ -229,7 +261,7 @@ int main() {
 }
 ```
 
-`rime::World` 的方法与 C API 一一对应：`set_gravity / gravity / set_solver / set_sleep_enabled / step / add_sphere / add_box / remove_body / exists / body_count / memory_usage / set_position / position / set_rotation / rotation / set_velocity / velocity / set_angular_velocity / angular_velocity / set_friction / friction / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse / apply_force / set_user_data / user_data / mass / is_sleeping / wake / events / contacts`。
+`rime::World` 的方法与 C API 一一对应：`set_gravity / gravity / set_solver / set_sleep_enabled / step / add_sphere / add_box / remove_body / exists / body_count / memory_usage / set_position / position / set_rotation / rotation / set_velocity / velocity / set_angular_velocity / angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse / apply_force / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint / remove_distance_joint / joint_count / joints / events / contacts`。
 
 ### 6.3 Python
 
@@ -254,7 +286,7 @@ print(w.position(ball), w.velocity(ball), w.angular_velocity(ball))
 print(w.contacts(), w.event_count(), w.contact_count(), w.memory_usage())
 ```
 
-`World` API（snake_case）：`set_gravity / gravity / set_solver / set_sleep_enabled / step / add_sphere(radius, density, x, y, z, kind=...) / add_box(hx, hy, hz, density, x, y, z, quaternion=(w,x,y,z), kind=...) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / events() / contact_count / get_contact(i) / contacts() / position / set_position / rotation / set_rotation / velocity / set_velocity / angular_velocity / set_angular_velocity / set_friction / friction / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse(id, ix, iy, iz, px, py, pz) / apply_force(...) / set_user_data / user_data / mass / is_sleeping / wake`。事件与接触以 `dict` 返回（`body_a, body_b, normal, point, penetration, normal_impulse, tangent_impulse`）。`World` 支持 `with` 上下文管理。
+`World` API（snake_case）：`set_gravity / gravity / set_solver / set_sleep_enabled / step / add_sphere(radius, density, x, y, z, kind=...) / add_box(hx, hy, hz, density, x, y, z, quaternion=(w,x,y,z), kind=...) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / events() / contact_count / get_contact(i) / contacts() / position / set_position / rotation / set_rotation / velocity / set_velocity / angular_velocity / set_angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse(id, ix, iy, iz, px, py, pz) / apply_force(...) / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint(a, b, length, local_a=(0,0,0), local_b=(0,0,0), compliance=0, damping=0) / remove_distance_joint / joint_count / get_joint_info(i) / joints()`。事件与接触以 `dict` 返回（`body_a, body_b, normal, point, penetration, normal_impulse, tangent_impulse`），关节信息以 `RimeJointInfo` 结构或 `dict` 返回（`body_a, body_b, length, distance`）。`World` 支持 `with` 上下文管理。
 
 ### 6.4 Java / JVM（JNI）
 
@@ -262,6 +294,7 @@ print(w.contacts(), w.event_count(), w.contact_count(), w.memory_usage())
 
 - `RimeWorld`：唯一公开入口，实现 `AutoCloseable`
 - `RimeContact`：事件与接触的统一数据类（字段 `bodyA, bodyB, nx, ny, nz, px, py, pz, penetration, normalImpulse, tangentImpulse`；事件对象的 `penetration = 0`）
+- `RimeJoint`：关节快照数据类（字段 `bodyA, bodyB, length, distance`）
 - `RimeNative`：`package-private` 的 JNI 声明
 
 ```java
@@ -290,7 +323,7 @@ public class Demo {
 }
 ```
 
-`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / eventCount / getEvent(i) / contactCount / getContact(i) / close`。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`。
+`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setStaticFriction / getStaticFriction / setRollingFriction / getRollingFriction / setCcdEnabled / getCcdEnabled / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / addDistanceJoint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / removeDistanceJoint / jointCount / getJointInfo(i) / eventCount / getEvent(i) / contactCount / getContact(i) / close`。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`。
 
 运行桌面 JNI 示例：
 
@@ -335,7 +368,7 @@ print(rime.version(), x, y, z, w:memory_usage())
 make lua LUA_INC=/usr/include/lua5.4 LUA_BIN=lua
 ```
 
-`world` 方法：`set_gravity / get_gravity / set_solver / set_sleep_enabled / step / add_sphere(r, density, x, y, z[, kind]) / add_box(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz[, kind]]) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / contact_count / get_contact(i) / set_position / get_position / set_rotation / get_rotation / set_velocity / get_velocity / set_angular_velocity / get_angular_velocity / set_friction / get_friction / set_restitution / get_restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse / apply_force / set_user_data / get_user_data / get_mass / is_sleeping / wake`。模块函数：`rime.version()`、`rime.new_world()`。事件 / 接触以表返回：`{a, b, nx, ny, nz, px, py, pz, penetration, normal_impulse, tangent_impulse}`。
+`world` 方法：`set_gravity / get_gravity / set_solver / set_sleep_enabled / step / add_sphere(r, density, x, y, z[, kind]) / add_box(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz[, kind]]) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / contact_count / get_contact(i) / set_position / get_position / set_rotation / get_rotation / set_velocity / get_velocity / set_angular_velocity / get_angular_velocity / set_friction / get_friction / set_static_friction / get_static_friction / set_rolling_friction / get_rolling_friction / set_ccd_enabled / get_ccd_enabled / set_restitution / get_restitution / set_linear_damping / set_angular_damping / set_gravity_scale / apply_impulse / apply_force / set_user_data / get_user_data / get_mass / is_sleeping / wake / add_distance_joint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / remove_distance_joint / joint_count / get_joint_info(i)`。模块函数：`rime.version()`、`rime.new_world()`。事件 / 接触以表返回：`{a, b, nx, ny, nz, px, py, pz, penetration, normal_impulse, tangent_impulse}`；关节信息以表返回：`{a, b, length, distance}`。
 
 ---
 
@@ -356,6 +389,12 @@ typedef struct RimeContact {
     float normal_impulse;      // 本步累计法向冲量 (N·s)
     float tangent_impulse;     // 本步切向冲量模长之和 (N·s)
 } RimeContact;
+
+typedef struct RimeJointInfo {
+    uint32_t body_a, body_b;
+    float length;              // 关节目标距离 (m)
+    float distance;            // 当前锚点距离 (m)
+} RimeJointInfo;
 ```
 
 `RimeWorld` 为不透明句柄。刚体句柄 `uint32_t` 高 16 位为代数、低 16 位为槽位号 + 1；`0` 与已销毁句柄均无效，同一世界最多 65534 个刚体。
@@ -364,7 +403,7 @@ typedef struct RimeContact {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.2.0"` 静态字符串 |
+| `rime_version()` | `"0.3.0"` 静态字符串 |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -377,6 +416,9 @@ typedef struct RimeContact {
 | `rime_world_memory_usage(w)` | 世界自有的估算堆内存（字节） |
 | `rime_world_event_count(w)` / `rime_world_get_event(w, i, out)` | 本次 `step` 内累积的新接触事件；`get` 返回 1/0 |
 | `rime_world_contact_count(w)` / `rime_world_get_contact(w, i, out)` | 步末接触快照；`get` 返回 1/0 |
+| `rime_world_add_distance_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, length, compliance, damping)` | 创建距离关节，返回句柄（失败为 0） |
+| `rime_world_remove_distance_joint(w, handle)` | 移除关节，1 成功 / 0 失败 |
+| `rime_world_joint_count(w)` / `rime_world_get_joint_info(w, i, out)` | 存活关节数 / 关节快照（句柄编码同刚体） |
 
 ### 7.3 刚体
 
@@ -387,7 +429,10 @@ typedef struct RimeContact {
 | `rime_body_set_rotation / get_rotation` | 四元数 `(w, x, y, z)`；写入同时重算惯量与 AABB |
 | `rime_body_set_velocity / get_velocity` | 线速度；写入唤醒刚体 |
 | `rime_body_set_angular_velocity / get_angular_velocity` | 角速度；写入唤醒刚体 |
-| `rime_body_set_friction / get_friction` | 摩擦系数（≥ 0） |
+| `rime_body_set_friction / get_friction` | 动摩擦系数（≥ 0） |
+| `rime_body_set_static_friction / get_static_friction` | 静摩擦系数（≥ 0，默认 0 退化为动摩擦） |
+| `rime_body_set_rolling_friction / get_rolling_friction` | 滚动阻力系数 Crr（≥ 0，钳制到 1，默认 0） |
+| `rime_body_set_ccd_enabled / get_ccd_enabled` | 连续碰撞检测开关（默认关闭，仅动态球体生效） |
 | `rime_body_set_restitution / get_restitution` | 恢复系数（≥ 0） |
 | `rime_body_set_linear_damping / angular_damping` | 阻尼系数 (1/s)，每子步隐式积分 `1/(1 + c·Δt)` |
 | `rime_body_set_gravity_scale` | 重力缩放（1 为正常，0 为失重） |
@@ -413,9 +458,9 @@ typedef struct RimeContact {
 ## 8. 已知限制
 
 - 形状仅支持球与长方体（无凸包 / 网格 / 胶囊 / 圆柱 / 复合形状）。
-- 无连续碰撞检测（CCD）：高速小物体在极大 `dt` 下可能穿透薄壁，建议 `dt ≤ 1/60` 并保证最小厚度大于单步位移。
-- 无关节、弹簧、软体、流体、布料。
-- 无滚动阻力（球在平面上会一直滚动 / 滑动到被摩擦耗尽）；无静态摩擦模型（静摩擦由速度求解器的库仑约束近似）。
+- CCD 仅对显式启用 `ccd_enabled` 的动态球体生效，扫掠目标为球体或旋转盒体；盒体自身与动态盒体暂不参与 CCD。单步递归切分深度上限为 4，极端速度下仍建议 `dt ≤ 1/60`。
+- 关节仅提供距离关节（支持柔度与阻尼，可等效弹簧）；无铰链 / 滑动 / 固定等关节，无软体、流体、布料。
+- 滚动阻力采用法向力前移近似模型（Crr ∈ [0, 1]），不建模接触面形变与滞回回弹。
 - 接触求解采用逐接触顺序冲量；热启动按上一子步缓存（无持久接触流形与 feature id），高层堆叠在极端压力下仍可能有轻微抖动，对 `≤ 10` 层堆叠实测稳定。
 - 盒-盒窄相未实现持久接触流形缓存（无 feature id 匹配），高频接触下略增加 CPU 开销。
 - Android 绑定只提供 Java JNI；核心与 C ABI 不依赖 Android。
@@ -429,6 +474,14 @@ typedef struct RimeContact {
 ---
 
 ## 9.1 更新记录
+
+### 0.3.0
+
+- 新增**连续碰撞检测（CCD）**：`src/ccd.rs` 实现扫掠球对球体（解析解）与旋转盒体（局部 SDF + 膨胀 AABB slab + 定次粗扫与二分），`World` 按首次 TOI 递归切分子步；通过 `rime_body_set_ccd_enabled` 开启，默认关闭。200 m/s 小球不穿透 0.2 m 薄壁并正常反弹、发出接触事件。
+- 新增**静 / 动摩擦分离与滚动阻力**：`Body` 新增 `static_friction`、`rolling_friction`；接触求解按静摩擦上限锁住低速滑移、超限时降级为动摩擦；滚动阻力按法向力前移 `c = Crr·r` 施加角冲量并按当前角速度限幅。两者默认 0，旧场景行为不变。
+- 新增**距离关节约束**：`src/joint.rs` 与 `World::add_distance_joint / remove_distance_joint / joint_count / joint_info`，支持局部锚点、刚性或柔度 + 阻尼、warm starting 与 Baumgarte 稳定；删除刚体自动失效相关关节。
+- 版本升至 `0.3.0`，C ABI 新增 `RimeJointInfo` 与 10 个函数；同步 C++、Python、Java（新增 `RimeJoint`）、Lua 全语言绑定与示例。
+- 新增 6 项算法测试（含组合场景逐位确定性），测试总数 15 → 21；`make test` 覆盖 Rust / C / C++ / Python / Java，`make lua` 覆盖 Lua 5.4。
 
 ### 0.2.0
 
