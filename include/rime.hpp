@@ -40,6 +40,9 @@ public:
         rime_world_set_solver(w_, velocity_iterations, position_iterations);
     }
     void set_sleep_enabled(bool enabled) { rime_world_set_sleep_enabled(w_, enabled ? 1u : 0u); }
+    bool sleep_enabled() const { return rime_world_get_sleep_enabled(w_) != 0; }
+    void set_warm_start_enabled(bool enabled) { rime_world_set_warm_start_enabled(w_, enabled ? 1u : 0u); }
+    bool warm_start_enabled() const { return rime_world_get_warm_start_enabled(w_) != 0; }
     void step(float dt) { rime_world_step(w_, dt); }
 
     uint32_t add_sphere(float radius, float density, const Vec3& pos, RimeBodyKind kind = RIME_DYNAMIC) {

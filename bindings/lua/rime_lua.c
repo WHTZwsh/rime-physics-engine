@@ -62,6 +62,21 @@ static int l_set_sleep_enabled(lua_State* L) {
     return 0;
 }
 
+static int l_get_sleep_enabled(lua_State* L) {
+    lua_pushboolean(L, rime_world_get_sleep_enabled(check_world(L)->w) != 0);
+    return 1;
+}
+
+static int l_set_warm_start_enabled(lua_State* L) {
+    rime_world_set_warm_start_enabled(check_world(L)->w, lua_toboolean(L, 2) ? 1u : 0u);
+    return 0;
+}
+
+static int l_get_warm_start_enabled(lua_State* L) {
+    lua_pushboolean(L, rime_world_get_warm_start_enabled(check_world(L)->w) != 0);
+    return 1;
+}
+
 static int l_step(lua_State* L) {
     rime_world_step(check_world(L)->w, (float)luaL_checknumber(L, 2));
     return 0;
@@ -378,6 +393,9 @@ static const luaL_Reg world_methods[] = {
     {"get_gravity", l_get_gravity},
     {"set_solver", l_set_solver},
     {"set_sleep_enabled", l_set_sleep_enabled},
+    {"get_sleep_enabled", l_get_sleep_enabled},
+    {"set_warm_start_enabled", l_set_warm_start_enabled},
+    {"get_warm_start_enabled", l_get_warm_start_enabled},
     {"step", l_step},
     {"add_sphere", l_add_sphere},
     {"add_box", l_add_box},

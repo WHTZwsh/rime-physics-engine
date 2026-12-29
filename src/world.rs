@@ -81,6 +81,21 @@ impl World {
         }
     }
 
+    pub fn set_sleep_enabled(&mut self, enabled: bool) {
+        self.sleep_enabled = enabled;
+        if !enabled {
+            for b in &mut self.bodies {
+                if b.alive && b.kind == BodyKind::Dynamic {
+                    b.wake();
+                }
+            }
+        }
+    }
+
+    pub fn set_warm_start_enabled(&mut self, enabled: bool) {
+        self.warm_start_enabled = enabled;
+    }
+
     pub fn body_index(&self, handle: u32) -> Option<usize> {
         let low = handle & 0xffff;
         if low == 0 {

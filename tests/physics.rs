@@ -373,3 +373,47 @@ fn non_positive_density_is_rejected() {
     assert_ne!(w.add_sphere(0.5, 1.0, Vec3::ZERO, BodyKind::Dynamic), 0);
     assert_ne!(w.add_sphere(0.5, 0.0, Vec3::ZERO, BodyKind::Static), 0);
 }
+
+#[test]
+fn disabling_sleep_wakes_sleeping_bodies() {
+    let mut w = World::new();
+    floor(&mut w);
+    let b = w.add_sphere(0.5, 1000.0, Vec3::new(0.0, 0.5, 0.0), BodyKind::Dynamic);
+    let i = w.body_index(b).unwrap();
+    for _ in 0..600 {
+        w.step(1.0 / 120.0);
+    }
+    assert!(w.bodies[i].sleeping, "body should sleep first");
+    w.set_sleep_enabled(false);
+    assert!(!w.sleep_enabled);
+    assert!(!w.bodies[i].sleeping, "disabling sleep must wake resting bodies");
+    for _ in 0..60 {
+        w.step(1.0 / 120.0);
+    }
+    assert!(!w.bodies[i].sleeping, "body must stay awake while sleep is disabled");
+    assert!((w.bodies[i].pos.y - 0.5).abs() < 0.05, "y={}", w.bodies[i].pos.y);
+}
+
+#[test]
+fn warm_start_runtime_switch_controls_stack_stability() {
+    let mut w = World::new();
+    assert!(w.warm_start_enabled);
+    w.set_warm_start_enabled(false);
+    assert!(!w.warm_start_enabled);
+    floor(&mut w);
+    let mut ids = Vec::new();
+    for k in 0..8 {
+        ids.push(w.add_box(
+            Vec3::new(0.5, 0.5, 0.5),
+            50.0,
+            Vec3::new(0.0, 0.5 + k as f32, 0.0),
+            Quat::IDENTITY,
+            BodyKind::Dynamic,
+        ));
+    }
+    for _ in 0..600 {
+        w.step(1.0 / 120.0);
+    }
+    let top = w.body_index(*ids.last().unwrap()).unwrap();
+    assert!(w.bodies[top].pos.y < 3.0, "ruined stack y={}", w.bodies[top].pos.y);
+}

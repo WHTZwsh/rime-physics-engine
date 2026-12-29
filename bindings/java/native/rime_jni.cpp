@@ -44,6 +44,18 @@ JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setSleepEnabled(JNIEnv*,
     rime_world_set_sleep_enabled(W(world), enabled ? 1u : 0u);
 }
 
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isSleepEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_sleep_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setWarmStartEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_warm_start_enabled(W(world), enabled ? 1u : 0u);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isWarmStartEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_warm_start_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_step(JNIEnv*, jclass, jlong world, jfloat dt) {
     rime_world_step(W(world), dt);
 }

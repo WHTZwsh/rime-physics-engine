@@ -93,6 +93,11 @@ def _configure(lib):
     lib.rime_world_get_gravity.argtypes = [c_void_p, pf]
     lib.rime_world_set_solver.argtypes = [c_void_p, c_uint32, c_uint32]
     lib.rime_world_set_sleep_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_get_sleep_enabled.argtypes = [c_void_p]
+    lib.rime_world_get_sleep_enabled.restype = c_uint32
+    lib.rime_world_set_warm_start_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_get_warm_start_enabled.argtypes = [c_void_p]
+    lib.rime_world_get_warm_start_enabled.restype = c_uint32
     lib.rime_world_step.argtypes = [c_void_p, c_float]
     lib.rime_world_add_sphere.argtypes = [c_void_p, c_float, c_float, c_float, c_float, c_float, c_uint32]
     lib.rime_world_add_sphere.restype = c_uint32
@@ -217,6 +222,15 @@ class World:
 
     def set_sleep_enabled(self, enabled):
         self._lib.rime_world_set_sleep_enabled(self._p(), 1 if enabled else 0)
+
+    def sleep_enabled(self):
+        return bool(self._lib.rime_world_get_sleep_enabled(self._p()))
+
+    def set_warm_start_enabled(self, enabled):
+        self._lib.rime_world_set_warm_start_enabled(self._p(), 1 if enabled else 0)
+
+    def warm_start_enabled(self):
+        return bool(self._lib.rime_world_get_warm_start_enabled(self._p()))
 
     def step(self, dt):
         self._lib.rime_world_step(self._p(), dt)

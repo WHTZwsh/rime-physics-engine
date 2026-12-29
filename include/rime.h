@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 3
+#define RIME_VERSION_MINOR 4
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
@@ -49,6 +49,9 @@ void rime_world_set_gravity(RimeWorld* world, float x, float y, float z);
 void rime_world_get_gravity(RimeWorld* world, float* out3);
 void rime_world_set_solver(RimeWorld* world, uint32_t velocity_iterations, uint32_t position_iterations);
 void rime_world_set_sleep_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_sleep_enabled(RimeWorld* world);
+void rime_world_set_warm_start_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_warm_start_enabled(RimeWorld* world);
 void rime_world_step(RimeWorld* world, float dt);
 
 uint32_t rime_world_add_sphere(RimeWorld* world, float radius, float density, float px, float py, float pz, uint32_t kind);

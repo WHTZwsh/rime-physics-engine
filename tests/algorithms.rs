@@ -223,3 +223,25 @@ fn new_algorithms_are_deterministic() {
     assert_eq!(simulate(), simulate());
 }
 
+
+#[test]
+fn c_abi_toggles_sleep_and_warm_start() {
+    use rime::ffi::*;
+    unsafe {
+        let w = rime_world_create();
+        assert!(!w.is_null());
+        assert_eq!(rime_world_get_sleep_enabled(w), 1);
+        assert_eq!(rime_world_get_warm_start_enabled(w), 1);
+        rime_world_set_sleep_enabled(w, 0);
+        assert_eq!(rime_world_get_sleep_enabled(w), 0);
+        rime_world_set_sleep_enabled(w, 1);
+        assert_eq!(rime_world_get_sleep_enabled(w), 1);
+        rime_world_set_warm_start_enabled(w, 0);
+        assert_eq!(rime_world_get_warm_start_enabled(w), 0);
+        rime_world_set_warm_start_enabled(w, 1);
+        assert_eq!(rime_world_get_warm_start_enabled(w), 1);
+        let version = std::ffi::CStr::from_ptr(rime_version()).to_string_lossy().into_owned();
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+        rime_world_destroy(w);
+    }
+}

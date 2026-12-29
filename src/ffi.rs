@@ -3,7 +3,7 @@ use crate::joint::JointInfo;
 use crate::math::{Quat, Vec3};
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.3.0\0";
+static VERSION: &[u8] = b"0.4.0\0";
 
 #[inline]
 unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {
@@ -69,8 +69,25 @@ pub unsafe extern "C" fn rime_world_set_solver(w: *mut World, velocity_iteration
 #[no_mangle]
 pub unsafe extern "C" fn rime_world_set_sleep_enabled(w: *mut World, enabled: u32) {
     if let Some(wd) = world(w) {
-        wd.sleep_enabled = enabled != 0;
+        wd.set_sleep_enabled(enabled != 0);
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_sleep_enabled(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.sleep_enabled as u32).unwrap_or(1)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_warm_start_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) {
+        wd.set_warm_start_enabled(enabled != 0);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_warm_start_enabled(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.warm_start_enabled as u32).unwrap_or(1)
 }
 
 #[no_mangle]
