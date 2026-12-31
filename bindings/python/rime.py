@@ -98,6 +98,30 @@ def _configure(lib):
     lib.rime_world_set_warm_start_enabled.argtypes = [c_void_p, c_uint32]
     lib.rime_world_get_warm_start_enabled.argtypes = [c_void_p]
     lib.rime_world_get_warm_start_enabled.restype = c_uint32
+    lib.rime_world_set_newtonian_gravity_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_get_newtonian_gravity_enabled.argtypes = [c_void_p]
+    lib.rime_world_get_newtonian_gravity_enabled.restype = c_uint32
+    lib.rime_world_set_electromagnetic_enabled.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_get_electromagnetic_enabled.argtypes = [c_void_p]
+    lib.rime_world_get_electromagnetic_enabled.restype = c_uint32
+    lib.rime_world_set_magnetic_field.argtypes = [c_void_p, c_float, c_float, c_float]
+    lib.rime_world_get_magnetic_field.argtypes = [c_void_p, pf]
+    lib.rime_world_set_fluid.argtypes = [c_void_p, c_float, c_float]
+    lib.rime_world_get_fluid_density.argtypes = [c_void_p]
+    lib.rime_world_get_fluid_density.restype = c_float
+    lib.rime_world_get_fluid_level.argtypes = [c_void_p]
+    lib.rime_world_get_fluid_level.restype = c_float
+    lib.rime_world_set_air_density.argtypes = [c_void_p, c_float]
+    lib.rime_world_get_air_density.argtypes = [c_void_p]
+    lib.rime_world_get_air_density.restype = c_float
+    lib.rime_body_set_charge.argtypes = [c_void_p, c_uint32, c_float]
+    lib.rime_body_get_charge.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_charge.restype = c_float
+    lib.rime_body_set_drag.argtypes = [c_void_p, c_uint32, c_float, c_float]
+    lib.rime_body_get_drag_coefficient.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_drag_coefficient.restype = c_float
+    lib.rime_body_get_drag_area.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_drag_area.restype = c_float
     lib.rime_world_step.argtypes = [c_void_p, c_float]
     lib.rime_world_add_sphere.argtypes = [c_void_p, c_float, c_float, c_float, c_float, c_float, c_uint32]
     lib.rime_world_add_sphere.restype = c_uint32
@@ -232,6 +256,41 @@ class World:
     def warm_start_enabled(self):
         return bool(self._lib.rime_world_get_warm_start_enabled(self._p()))
 
+    def set_newtonian_gravity_enabled(self, enabled):
+        self._lib.rime_world_set_newtonian_gravity_enabled(self._p(), 1 if enabled else 0)
+
+    def newtonian_gravity_enabled(self):
+        return bool(self._lib.rime_world_get_newtonian_gravity_enabled(self._p()))
+
+    def set_electromagnetic_enabled(self, enabled):
+        self._lib.rime_world_set_electromagnetic_enabled(self._p(), 1 if enabled else 0)
+
+    def electromagnetic_enabled(self):
+        return bool(self._lib.rime_world_get_electromagnetic_enabled(self._p()))
+
+    def set_magnetic_field(self, x, y, z):
+        self._lib.rime_world_set_magnetic_field(self._p(), x, y, z)
+
+    def magnetic_field(self):
+        out = (ctypes.c_float * 3)()
+        self._lib.rime_world_get_magnetic_field(self._p(), out)
+        return out[0], out[1], out[2]
+
+    def set_fluid(self, density, level):
+        self._lib.rime_world_set_fluid(self._p(), density, level)
+
+    def fluid_density(self):
+        return self._lib.rime_world_get_fluid_density(self._p())
+
+    def fluid_level(self):
+        return self._lib.rime_world_get_fluid_level(self._p())
+
+    def set_air_density(self, density):
+        self._lib.rime_world_set_air_density(self._p(), density)
+
+    def air_density(self):
+        return self._lib.rime_world_get_air_density(self._p())
+
     def step(self, dt):
         self._lib.rime_world_step(self._p(), dt)
 
@@ -323,6 +382,21 @@ class World:
 
     def set_gravity_scale(self, body, value):
         self._lib.rime_body_set_gravity_scale(self._p(), body, value)
+
+    def set_charge(self, body, charge):
+        self._lib.rime_body_set_charge(self._p(), body, charge)
+
+    def charge(self, body):
+        return self._lib.rime_body_get_charge(self._p(), body)
+
+    def set_drag(self, body, coefficient, area):
+        self._lib.rime_body_set_drag(self._p(), body, coefficient, area)
+
+    def drag_coefficient(self, body):
+        return self._lib.rime_body_get_drag_coefficient(self._p(), body)
+
+    def drag_area(self, body):
+        return self._lib.rime_body_get_drag_area(self._p(), body)
 
     def apply_impulse(self, body, ix, iy, iz, px, py, pz):
         self._lib.rime_body_apply_impulse(self._p(), body, ix, iy, iz, px, py, pz)

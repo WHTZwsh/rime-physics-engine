@@ -77,6 +77,65 @@ static int l_get_warm_start_enabled(lua_State* L) {
     return 1;
 }
 
+static int l_set_newtonian_gravity_enabled(lua_State* L) {
+    rime_world_set_newtonian_gravity_enabled(check_world(L)->w, lua_toboolean(L, 2) ? 1u : 0u);
+    return 0;
+}
+
+static int l_get_newtonian_gravity_enabled(lua_State* L) {
+    lua_pushboolean(L, rime_world_get_newtonian_gravity_enabled(check_world(L)->w) != 0);
+    return 1;
+}
+
+static int l_set_electromagnetic_enabled(lua_State* L) {
+    rime_world_set_electromagnetic_enabled(check_world(L)->w, lua_toboolean(L, 2) ? 1u : 0u);
+    return 0;
+}
+
+static int l_get_electromagnetic_enabled(lua_State* L) {
+    lua_pushboolean(L, rime_world_get_electromagnetic_enabled(check_world(L)->w) != 0);
+    return 1;
+}
+
+static int l_set_magnetic_field(lua_State* L) {
+    rime_world_set_magnetic_field(check_world(L)->w, (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+static int l_get_magnetic_field(lua_State* L) {
+    float f[3];
+    rime_world_get_magnetic_field(check_world(L)->w, f);
+    lua_pushnumber(L, f[0]);
+    lua_pushnumber(L, f[1]);
+    lua_pushnumber(L, f[2]);
+    return 3;
+}
+
+static int l_set_fluid(lua_State* L) {
+    rime_world_set_fluid(check_world(L)->w, (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_fluid_density(lua_State* L) {
+    lua_pushnumber(L, rime_world_get_fluid_density(check_world(L)->w));
+    return 1;
+}
+
+static int l_get_fluid_level(lua_State* L) {
+    lua_pushnumber(L, rime_world_get_fluid_level(check_world(L)->w));
+    return 1;
+}
+
+static int l_set_air_density(lua_State* L) {
+    rime_world_set_air_density(check_world(L)->w, (float)luaL_checknumber(L, 2));
+    return 0;
+}
+
+static int l_get_air_density(lua_State* L) {
+    lua_pushnumber(L, rime_world_get_air_density(check_world(L)->w));
+    return 1;
+}
+
 static int l_step(lua_State* L) {
     rime_world_step(check_world(L)->w, (float)luaL_checknumber(L, 2));
     return 0;
@@ -281,6 +340,31 @@ static int l_set_gravity_scale(lua_State* L) {
     return 0;
 }
 
+static int l_set_charge(lua_State* L) {
+    rime_body_set_charge(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+static int l_get_charge(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_charge(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_set_drag(lua_State* L) {
+    rime_body_set_drag(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+static int l_get_drag_coefficient(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_drag_coefficient(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_get_drag_area(lua_State* L) {
+    lua_pushnumber(L, rime_body_get_drag_area(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
 static int l_apply_impulse(lua_State* L) {
     rime_body_apply_impulse(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2),
         (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5),
@@ -396,6 +480,17 @@ static const luaL_Reg world_methods[] = {
     {"get_sleep_enabled", l_get_sleep_enabled},
     {"set_warm_start_enabled", l_set_warm_start_enabled},
     {"get_warm_start_enabled", l_get_warm_start_enabled},
+    {"set_newtonian_gravity_enabled", l_set_newtonian_gravity_enabled},
+    {"get_newtonian_gravity_enabled", l_get_newtonian_gravity_enabled},
+    {"set_electromagnetic_enabled", l_set_electromagnetic_enabled},
+    {"get_electromagnetic_enabled", l_get_electromagnetic_enabled},
+    {"set_magnetic_field", l_set_magnetic_field},
+    {"get_magnetic_field", l_get_magnetic_field},
+    {"set_fluid", l_set_fluid},
+    {"get_fluid_density", l_get_fluid_density},
+    {"get_fluid_level", l_get_fluid_level},
+    {"set_air_density", l_set_air_density},
+    {"get_air_density", l_get_air_density},
     {"step", l_step},
     {"add_sphere", l_add_sphere},
     {"add_box", l_add_box},
@@ -422,6 +517,11 @@ static const luaL_Reg world_methods[] = {
     {"set_linear_damping", l_set_linear_damping},
     {"set_angular_damping", l_set_angular_damping},
     {"set_gravity_scale", l_set_gravity_scale},
+    {"set_charge", l_set_charge},
+    {"get_charge", l_get_charge},
+    {"set_drag", l_set_drag},
+    {"get_drag_coefficient", l_get_drag_coefficient},
+    {"get_drag_area", l_get_drag_area},
     {"apply_impulse", l_apply_impulse},
     {"apply_force", l_apply_force},
     {"set_user_data", l_set_user_data},

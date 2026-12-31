@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 4
+#define RIME_VERSION_MINOR 5
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
@@ -52,6 +52,19 @@ void rime_world_set_sleep_enabled(RimeWorld* world, uint32_t enabled);
 uint32_t rime_world_get_sleep_enabled(RimeWorld* world);
 void rime_world_set_warm_start_enabled(RimeWorld* world, uint32_t enabled);
 uint32_t rime_world_get_warm_start_enabled(RimeWorld* world);
+
+/* 0.5.0: classical field forces, drag and buoyancy */
+void rime_world_set_newtonian_gravity_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_newtonian_gravity_enabled(RimeWorld* world);
+void rime_world_set_electromagnetic_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_electromagnetic_enabled(RimeWorld* world);
+void rime_world_set_magnetic_field(RimeWorld* world, float x, float y, float z);
+void rime_world_get_magnetic_field(RimeWorld* world, float* out3);
+void rime_world_set_fluid(RimeWorld* world, float density, float level);
+float rime_world_get_fluid_density(RimeWorld* world);
+float rime_world_get_fluid_level(RimeWorld* world);
+void rime_world_set_air_density(RimeWorld* world, float density);
+float rime_world_get_air_density(RimeWorld* world);
 void rime_world_step(RimeWorld* world, float dt);
 
 uint32_t rime_world_add_sphere(RimeWorld* world, float radius, float density, float px, float py, float pz, uint32_t kind);
@@ -83,6 +96,11 @@ float rime_body_get_restitution(RimeWorld* world, uint32_t id);
 void rime_body_set_linear_damping(RimeWorld* world, uint32_t id, float damping);
 void rime_body_set_angular_damping(RimeWorld* world, uint32_t id, float damping);
 void rime_body_set_gravity_scale(RimeWorld* world, uint32_t id, float scale);
+void rime_body_set_charge(RimeWorld* world, uint32_t id, float charge);
+float rime_body_get_charge(RimeWorld* world, uint32_t id);
+void rime_body_set_drag(RimeWorld* world, uint32_t id, float coefficient, float area);
+float rime_body_get_drag_coefficient(RimeWorld* world, uint32_t id);
+float rime_body_get_drag_area(RimeWorld* world, uint32_t id);
 
 void rime_body_apply_impulse(RimeWorld* world, uint32_t id, float ix, float iy, float iz, float px, float py, float pz);
 void rime_body_apply_force(RimeWorld* world, uint32_t id, float fx, float fy, float fz, float px, float py, float pz);

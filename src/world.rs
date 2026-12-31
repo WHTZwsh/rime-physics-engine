@@ -31,6 +31,12 @@ pub struct World {
     pub max_substep_dt: f32,
     pub warm_start_enabled: bool,
     pub sleep_enabled: bool,
+    pub newtonian_gravity_enabled: bool,
+    pub electromagnetic_enabled: bool,
+    pub magnetic_field: Vec3,
+    pub fluid_density: f32,
+    pub fluid_level: f32,
+    pub air_density: f32,
     order: Vec<u32>,
     pairs: Vec<(u32, u32)>,
     manifolds: Vec<Manifold>,
@@ -66,6 +72,12 @@ impl World {
             max_substep_dt: 1.0 / 120.0,
             warm_start_enabled: true,
             sleep_enabled: true,
+            newtonian_gravity_enabled: false,
+            electromagnetic_enabled: false,
+            magnetic_field: Vec3::ZERO,
+            fluid_density: 0.0,
+            fluid_level: 0.0,
+            air_density: 1.225,
             order: Vec::new(),
             pairs: Vec::new(),
             manifolds: Vec::new(),
@@ -94,6 +106,33 @@ impl World {
 
     pub fn set_warm_start_enabled(&mut self, enabled: bool) {
         self.warm_start_enabled = enabled;
+    }
+
+    pub fn set_newtonian_gravity_enabled(&mut self, enabled: bool) {
+        self.newtonian_gravity_enabled = enabled;
+    }
+
+    pub fn set_electromagnetic_enabled(&mut self, enabled: bool) {
+        self.electromagnetic_enabled = enabled;
+    }
+
+    pub fn set_magnetic_field(&mut self, field: Vec3) {
+        if field.x.is_finite() && field.y.is_finite() && field.z.is_finite() {
+            self.magnetic_field = field;
+        }
+    }
+
+    pub fn set_fluid(&mut self, density: f32, level: f32) {
+        if density.is_finite() && density >= 0.0 && level.is_finite() {
+            self.fluid_density = density;
+            self.fluid_level = level;
+        }
+    }
+
+    pub fn set_air_density(&mut self, density: f32) {
+        if density.is_finite() && density >= 0.0 {
+            self.air_density = density;
+        }
     }
 
     pub fn body_index(&self, handle: u32) -> Option<usize> {
@@ -434,6 +473,7 @@ impl World {
     }
 
     fn integrate_forces(&mut self, h: f32) {
+        self.apply_field_forces();
         let g = self.gravity;
         for b in &mut self.bodies {
             if !b.alive {
@@ -1009,6 +1049,93 @@ fn apply_pair_pseudo(bodies: &mut [Body], ai: usize, bi: usize, impulse: Vec3, r
         if b.inv_mass > 0.0 {
             b.pseudo_vel += impulse * b.inv_mass;
             b.pseudo_ang_vel += b.inv_inertia_world.mul_vec(rb.cross(impulse));
+        }
+    }
+}
+
+const GRAVITATIONAL_CONSTANT: f32 = 6.67430e-11;
+const COULOMB_CONSTANT: f32 = 8.9875517923e9;
+
+fn submerged_volume(b: &Body, level: f32) -> f32 {
+    match b.shape {
+        Shape::Sphere { radius } => {
+            let r = radius.max(0.0);
+            let h = (level - (b.pos.y - r)).clamp(0.0, 2.0 * r);
+            core::f32::consts::PI * h * h * (3.0 * r - h) / 3.0
+        }
+        Shape::Box { half } => {
+            let r = b.rot.to_mat3().abs();
+            let h = half.abs();
+            let ext_y = r.m[1][0] * h.x + r.m[1][1] * h.y + r.m[1][2] * h.z;
+            let height = (2.0 * ext_y).max(1e-6);
+            let frac = ((level - (b.pos.y - ext_y)) / height).clamp(0.0, 1.0);
+            b.shape.volume() * frac
+        }
+    }
+}
+
+impl World {
+    fn apply_field_forces(&mut self) {
+        let n = self.bodies.len();
+        let g_enabled = self.newtonian_gravity_enabled;
+        let em = self.electromagnetic_enabled;
+        let bfield = self.magnetic_field;
+        let fluid_density = self.fluid_density;
+        let fluid_level = self.fluid_level;
+        let air_density = self.air_density;
+        let gravity = self.gravity;
+        if g_enabled || em {
+            for i in 0..n {
+                let a = self.bodies[i];
+                if !a.alive || a.kind != BodyKind::Dynamic || a.sleeping {
+                    continue;
+                }
+                for j in (i + 1)..n {
+                    let b = self.bodies[j];
+                    if !b.alive || b.kind != BodyKind::Dynamic || b.sleeping {
+                        continue;
+                    }
+                    let d = b.pos - a.pos;
+                    let r2 = d.len_sq().max(0.01);
+                    let mut mag = 0.0f32;
+                    if g_enabled && a.mass > 0.0 && b.mass > 0.0 {
+                        mag += GRAVITATIONAL_CONSTANT * a.mass * b.mass / r2;
+                    }
+                    if em && a.charge != 0.0 && b.charge != 0.0 {
+                        mag -= COULOMB_CONSTANT * a.charge * b.charge / r2;
+                    }
+                    if mag != 0.0 {
+                        let force = d * (mag / r2.sqrt());
+                        self.bodies[i].force += force;
+                        self.bodies[j].force -= force;
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            let b = self.bodies[i];
+            if !b.alive || b.kind != BodyKind::Dynamic || b.sleeping {
+                continue;
+            }
+            let mut force = Vec3::ZERO;
+            if em && b.charge != 0.0 && bfield.len_sq() > 0.0 {
+                force += b.vel.cross(bfield) * b.charge;
+            }
+            if air_density > 0.0 && b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
+                let speed = b.vel.len();
+                if speed > 0.0 {
+                    force += b.vel * (-0.5 * air_density * b.drag_coefficient * b.drag_area * speed);
+                }
+            }
+            if fluid_density > 0.0 {
+                let vsub = submerged_volume(&b, fluid_level);
+                if vsub > 0.0 {
+                    force += gravity * (-fluid_density * vsub);
+                }
+            }
+            if force.len_sq() > 0.0 {
+                self.bodies[i].force += force;
+            }
         }
     }
 }

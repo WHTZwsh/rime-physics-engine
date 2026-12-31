@@ -43,6 +43,21 @@ public:
     bool sleep_enabled() const { return rime_world_get_sleep_enabled(w_) != 0; }
     void set_warm_start_enabled(bool enabled) { rime_world_set_warm_start_enabled(w_, enabled ? 1u : 0u); }
     bool warm_start_enabled() const { return rime_world_get_warm_start_enabled(w_) != 0; }
+    void set_newtonian_gravity_enabled(bool enabled) { rime_world_set_newtonian_gravity_enabled(w_, enabled ? 1u : 0u); }
+    bool newtonian_gravity_enabled() const { return rime_world_get_newtonian_gravity_enabled(w_) != 0; }
+    void set_electromagnetic_enabled(bool enabled) { rime_world_set_electromagnetic_enabled(w_, enabled ? 1u : 0u); }
+    bool electromagnetic_enabled() const { return rime_world_get_electromagnetic_enabled(w_) != 0; }
+    void set_magnetic_field(const Vec3& field) { rime_world_set_magnetic_field(w_, field.x, field.y, field.z); }
+    Vec3 magnetic_field() const {
+        float f[3];
+        rime_world_get_magnetic_field(w_, f);
+        return {f[0], f[1], f[2]};
+    }
+    void set_fluid(float density, float level) { rime_world_set_fluid(w_, density, level); }
+    float fluid_density() const { return rime_world_get_fluid_density(w_); }
+    float fluid_level() const { return rime_world_get_fluid_level(w_); }
+    void set_air_density(float density) { rime_world_set_air_density(w_, density); }
+    float air_density() const { return rime_world_get_air_density(w_); }
     void step(float dt) { rime_world_step(w_, dt); }
 
     uint32_t add_sphere(float radius, float density, const Vec3& pos, RimeBodyKind kind = RIME_DYNAMIC) {
@@ -88,6 +103,11 @@ public:
     void set_linear_damping(uint32_t id, float v) { rime_body_set_linear_damping(w_, id, v); }
     void set_angular_damping(uint32_t id, float v) { rime_body_set_angular_damping(w_, id, v); }
     void set_gravity_scale(uint32_t id, float v) { rime_body_set_gravity_scale(w_, id, v); }
+    void set_charge(uint32_t id, float v) { rime_body_set_charge(w_, id, v); }
+    float charge(uint32_t id) const { return rime_body_get_charge(w_, id); }
+    void set_drag(uint32_t id, float coefficient, float area) { rime_body_set_drag(w_, id, coefficient, area); }
+    float drag_coefficient(uint32_t id) const { return rime_body_get_drag_coefficient(w_, id); }
+    float drag_area(uint32_t id) const { return rime_body_get_drag_area(w_, id); }
     void set_static_friction(uint32_t id, float v) { rime_body_set_static_friction(w_, id, v); }
     float static_friction(uint32_t id) const { return rime_body_get_static_friction(w_, id); }
     void set_rolling_friction(uint32_t id, float v) { rime_body_set_rolling_friction(w_, id, v); }

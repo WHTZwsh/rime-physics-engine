@@ -56,6 +56,52 @@ JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isWarmStartEnabled(J
     return rime_world_get_warm_start_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setNewtonianGravityEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_newtonian_gravity_enabled(W(world), enabled ? 1u : 0u);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isNewtonianGravityEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_newtonian_gravity_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setElectromagneticEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_electromagnetic_enabled(W(world), enabled ? 1u : 0u);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isElectromagneticEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_electromagnetic_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMagneticField(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_magnetic_field(W(world), x, y, z);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getMagneticField(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float f[3];
+    rime_world_get_magnetic_field(W(world), f);
+    put_floats(env, out, f, 3);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFluid(JNIEnv*, jclass, jlong world, jfloat density, jfloat level) {
+    rime_world_set_fluid(W(world), density, level);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getFluidDensity(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_fluid_density(W(world));
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getFluidLevel(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_fluid_level(W(world));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAirDensity(JNIEnv*, jclass, jlong world, jfloat density) {
+    rime_world_set_air_density(W(world), density);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getAirDensity(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_air_density(W(world));
+}
+
 JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_step(JNIEnv*, jclass, jlong world, jfloat dt) {
     rime_world_step(W(world), dt);
 }
@@ -186,6 +232,26 @@ JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAngularDamping(JNIEnv
 
 JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setGravityScale(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
     rime_body_set_gravity_scale(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setCharge(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_charge(W(world), static_cast<uint32_t>(id), v);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getCharge(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_charge(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setDrag(JNIEnv*, jclass, jlong world, jint id, jfloat cd, jfloat area) {
+    rime_body_set_drag(W(world), static_cast<uint32_t>(id), cd, area);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getDragCoefficient(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_drag_coefficient(W(world), static_cast<uint32_t>(id));
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getDragArea(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_drag_area(W(world), static_cast<uint32_t>(id));
 }
 
 JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_applyImpulse(JNIEnv*, jclass, jlong world, jint id, jfloat ix, jfloat iy, jfloat iz, jfloat px, jfloat py, jfloat pz) {

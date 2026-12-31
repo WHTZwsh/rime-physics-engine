@@ -3,7 +3,7 @@ use crate::joint::JointInfo;
 use crate::math::{Quat, Vec3};
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.4.0\0";
+static VERSION: &[u8] = b"0.5.0\0";
 
 #[inline]
 unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {
@@ -88,6 +88,83 @@ pub unsafe extern "C" fn rime_world_set_warm_start_enabled(w: *mut World, enable
 #[no_mangle]
 pub unsafe extern "C" fn rime_world_get_warm_start_enabled(w: *mut World) -> u32 {
     world(w).map(|wd| wd.warm_start_enabled as u32).unwrap_or(1)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_newtonian_gravity_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) {
+        wd.set_newtonian_gravity_enabled(enabled != 0);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_newtonian_gravity_enabled(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.newtonian_gravity_enabled as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_electromagnetic_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) {
+        wd.set_electromagnetic_enabled(enabled != 0);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_electromagnetic_enabled(w: *mut World) -> u32 {
+    world(w).map(|wd| wd.electromagnetic_enabled as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_magnetic_field(w: *mut World, x: f32, y: f32, z: f32) {
+    if x.is_finite() && y.is_finite() && z.is_finite() {
+        if let Some(wd) = world(w) {
+            wd.set_magnetic_field(Vec3::new(x, y, z));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_magnetic_field(w: *mut World, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let f = world(w).map(|wd| wd.magnetic_field).unwrap_or(Vec3::ZERO);
+    *out.add(0) = f.x;
+    *out.add(1) = f.y;
+    *out.add(2) = f.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_fluid(w: *mut World, density: f32, level: f32) {
+    if density.is_finite() && density >= 0.0 && level.is_finite() {
+        if let Some(wd) = world(w) {
+            wd.set_fluid(density, level);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_fluid_density(w: *mut World) -> f32 {
+    world(w).map(|wd| wd.fluid_density).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_fluid_level(w: *mut World) -> f32 {
+    world(w).map(|wd| wd.fluid_level).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_air_density(w: *mut World, density: f32) {
+    if density.is_finite() && density >= 0.0 {
+        if let Some(wd) = world(w) {
+            wd.set_air_density(density);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_air_density(w: *mut World) -> f32 {
+    world(w).map(|wd| wd.air_density).unwrap_or(1.225)
 }
 
 #[no_mangle]
@@ -359,6 +436,40 @@ pub unsafe extern "C" fn rime_body_set_gravity_scale(w: *mut World, id: u32, sca
             b.gravity_scale = scale;
         }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_charge(w: *mut World, id: u32, charge: f32) {
+    if charge.is_finite() {
+        if let Some(b) = body_mut(w, id) {
+            b.charge = charge;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_charge(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.charge).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_drag(w: *mut World, id: u32, coefficient: f32, area: f32) {
+    if coefficient.is_finite() && coefficient >= 0.0 && area.is_finite() && area >= 0.0 {
+        if let Some(b) = body_mut(w, id) {
+            b.drag_coefficient = coefficient;
+            b.drag_area = area;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_drag_coefficient(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.drag_coefficient).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_drag_area(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map(|b| b.drag_area).unwrap_or(0.0)
 }
 
 #[no_mangle]
