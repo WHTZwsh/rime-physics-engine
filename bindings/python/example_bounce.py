@@ -60,7 +60,7 @@ def main():
         assert abs(w.static_friction(j1) - 0.8) < 1e-6
         assert abs(w.rolling_friction(j1) - 0.02) < 1e-6
         assert w.ccd_enabled(j1)
-        print("0.5.0 algorithms: joint=%s ccd=%s rolling=%.2f static=%.2f" % (
+        print("0.6.0 algorithms: joint=%s ccd=%s rolling=%.2f static=%.2f" % (
             info, w.ccd_enabled(j1), w.rolling_friction(j1), w.static_friction(j1)))
     print("python binding OK")
 

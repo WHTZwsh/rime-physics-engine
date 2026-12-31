@@ -55,7 +55,7 @@ public final class RimeDemo {
             if (Math.abs(w.getStaticFriction(j1) - 0.8f) > 1e-6f || Math.abs(w.getRollingFriction(j1) - 0.02f) > 1e-6f || !w.getCcdEnabled(j1)) {
                 throw new AssertionError("0.3.0 body parameters failed");
             }
-            System.out.println("0.5.0 algorithms: joint=" + ji + " ccd=true rolling=0.02 static=0.8");
+            System.out.println("0.6.0 algorithms: joint=" + ji + " ccd=true rolling=0.02 static=0.8");
         }
         System.out.println("java binding OK");
     }

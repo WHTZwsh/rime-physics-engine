@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 5
+#define RIME_VERSION_MINOR 6
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
@@ -40,6 +40,29 @@ typedef struct RimeJointInfo {
     float length;
     float distance;
 } RimeJointInfo;
+
+/* 0.6.0: raycast, point query, sensor bodies and collision filters */
+typedef struct RimeRayHit {
+    uint32_t handle;
+    float t;
+    float px;
+    float py;
+    float pz;
+    float nx;
+    float ny;
+    float nz;
+} RimeRayHit;
+
+typedef struct RimePointHit {
+    uint32_t handle;
+    float distance;
+    float px;
+    float py;
+    float pz;
+    float nx;
+    float ny;
+    float nz;
+} RimePointHit;
 
 const char* rime_version(void);
 
@@ -125,6 +148,17 @@ uint32_t rime_world_add_distance_joint(RimeWorld* world, uint32_t a, uint32_t b,
 uint32_t rime_world_remove_distance_joint(RimeWorld* world, uint32_t handle);
 uint32_t rime_world_joint_count(RimeWorld* world);
 uint32_t rime_world_get_joint_info(RimeWorld* world, uint32_t index, RimeJointInfo* out);
+
+/* 0.6.0: sensor bodies, collision filters, AABB query, raycast and point query */
+void rime_body_set_sensor(RimeWorld* world, uint32_t id, uint32_t sensor);
+uint32_t rime_body_is_sensor(RimeWorld* world, uint32_t id);
+void rime_body_set_filter(RimeWorld* world, uint32_t id, uint32_t group, uint32_t mask);
+uint32_t rime_body_get_filter_group(RimeWorld* world, uint32_t id);
+uint32_t rime_body_get_filter_mask(RimeWorld* world, uint32_t id);
+void rime_body_get_aabb(RimeWorld* world, uint32_t id, float* out6);
+uint32_t rime_world_raycast(RimeWorld* world, float ox, float oy, float oz,
+    float dx, float dy, float dz, float max_t, RimeRayHit* out);
+uint32_t rime_world_point_query(RimeWorld* world, float x, float y, float z, RimePointHit* out);
 
 #ifdef __cplusplus
 }

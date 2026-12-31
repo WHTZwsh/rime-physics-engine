@@ -335,4 +335,54 @@ JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getJointInfo(JNIEnv*
     return JNI_TRUE;
 }
 
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setSensor(JNIEnv*, jclass, jlong world, jint id, jboolean sensor) {
+    rime_body_set_sensor(W(world), static_cast<uint32_t>(id), sensor ? 1u : 0u);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isSensor(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_is_sensor(W(world), static_cast<uint32_t>(id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFilter(JNIEnv*, jclass, jlong world, jint id, jint group, jint mask) {
+    rime_body_set_filter(W(world), static_cast<uint32_t>(id), static_cast<uint32_t>(group), static_cast<uint32_t>(mask));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_getFilterGroup(JNIEnv*, jclass, jlong world, jint id) {
+    return static_cast<jint>(rime_body_get_filter_group(W(world), static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_getFilterMask(JNIEnv*, jclass, jlong world, jint id) {
+    return static_cast<jint>(rime_body_get_filter_mask(W(world), static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getAabb(JNIEnv* env, jclass, jlong world, jint id, jfloatArray out) {
+    float v[6];
+    rime_body_get_aabb(W(world), static_cast<uint32_t>(id), v);
+    if (out && env->GetArrayLength(out) >= 6) {
+        env->SetFloatArrayRegion(out, 0, 6, v);
+    }
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_raycast(JNIEnv* env, jclass, jlong world,
+    jfloat ox, jfloat oy, jfloat oz, jfloat dx, jfloat dy, jfloat dz, jfloat maxT, jfloatArray out) {
+    RimeRayHit hit;
+    if (!rime_world_raycast(W(world), ox, oy, oz, dx, dy, dz, maxT, &hit)) return JNI_FALSE;
+    if (out && env->GetArrayLength(out) >= 8) {
+        jfloat v[8] = {static_cast<jfloat>(hit.handle), hit.t, hit.px, hit.py, hit.pz, hit.nx, hit.ny, hit.nz};
+        env->SetFloatArrayRegion(out, 0, 8, v);
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_pointQuery(JNIEnv* env, jclass, jlong world,
+    jfloat x, jfloat y, jfloat z, jfloatArray out) {
+    RimePointHit hit;
+    if (!rime_world_point_query(W(world), x, y, z, &hit)) return JNI_FALSE;
+    if (out && env->GetArrayLength(out) >= 8) {
+        jfloat v[8] = {static_cast<jfloat>(hit.handle), hit.distance, hit.px, hit.py, hit.pz, hit.nx, hit.ny, hit.nz};
+        env->SetFloatArrayRegion(out, 0, 8, v);
+    }
+    return JNI_TRUE;
+}
+
 }

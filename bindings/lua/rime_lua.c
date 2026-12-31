@@ -434,6 +434,99 @@ static int l_get_ccd_enabled(lua_State* L) {
     return 1;
 }
 
+static int l_set_sensor(lua_State* L) {
+    rime_body_set_sensor(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), lua_toboolean(L, 3) ? 1u : 0u);
+    return 0;
+}
+
+static int l_is_sensor(lua_State* L) {
+    lua_pushboolean(L, rime_body_is_sensor(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_set_filter(lua_State* L) {
+    rime_body_set_filter(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2),
+        (uint32_t)luaL_optnumber(L, 3, 1.0), (uint32_t)luaL_optnumber(L, 4, 65535.0));
+    return 0;
+}
+
+static int l_get_filter_group(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_body_get_filter_group(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_get_filter_mask(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_body_get_filter_mask(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+
+static int l_get_aabb(lua_State* L) {
+    float out[6];
+    rime_body_get_aabb(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), out);
+    for (int i = 0; i < 6; i++) {
+        lua_pushnumber(L, (lua_Number)out[i]);
+    }
+    return 6;
+}
+
+static int l_raycast(lua_State* L) {
+    RimeRayHit hit;
+    uint32_t ok = rime_world_raycast(check_world(L)->w,
+        (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8), &hit);
+    if (!ok) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushinteger(L, (lua_Integer)hit.handle);
+    lua_setfield(L, -2, "handle");
+    lua_pushnumber(L, (lua_Number)hit.t);
+    lua_setfield(L, -2, "t");
+    lua_pushnumber(L, (lua_Number)hit.px);
+    lua_setfield(L, -2, "px");
+    lua_pushnumber(L, (lua_Number)hit.py);
+    lua_setfield(L, -2, "py");
+    lua_pushnumber(L, (lua_Number)hit.pz);
+    lua_setfield(L, -2, "pz");
+    lua_pushnumber(L, (lua_Number)hit.nx);
+    lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, (lua_Number)hit.ny);
+    lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, (lua_Number)hit.nz);
+    lua_setfield(L, -2, "nz");
+    return 1;
+}
+
+static int l_point_query(lua_State* L) {
+    RimePointHit hit;
+    uint32_t ok = rime_world_point_query(check_world(L)->w,
+        (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4), &hit);
+    if (!ok) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushinteger(L, (lua_Integer)hit.handle);
+    lua_setfield(L, -2, "handle");
+    lua_pushnumber(L, (lua_Number)hit.distance);
+    lua_setfield(L, -2, "distance");
+    lua_pushnumber(L, (lua_Number)hit.px);
+    lua_setfield(L, -2, "px");
+    lua_pushnumber(L, (lua_Number)hit.py);
+    lua_setfield(L, -2, "py");
+    lua_pushnumber(L, (lua_Number)hit.pz);
+    lua_setfield(L, -2, "pz");
+    lua_pushnumber(L, (lua_Number)hit.nx);
+    lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, (lua_Number)hit.ny);
+    lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, (lua_Number)hit.nz);
+    lua_setfield(L, -2, "nz");
+    return 1;
+}
+
 static int l_add_distance_joint(lua_State* L) {
     uint32_t handle = rime_world_add_distance_joint(check_world(L)->w,
         (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3),
@@ -535,6 +628,14 @@ static const luaL_Reg world_methods[] = {
     {"get_rolling_friction", l_get_rolling_friction},
     {"set_ccd_enabled", l_set_ccd_enabled},
     {"get_ccd_enabled", l_get_ccd_enabled},
+    {"set_sensor", l_set_sensor},
+    {"is_sensor", l_is_sensor},
+    {"set_filter", l_set_filter},
+    {"get_filter_group", l_get_filter_group},
+    {"get_filter_mask", l_get_filter_mask},
+    {"get_aabb", l_get_aabb},
+    {"raycast", l_raycast},
+    {"point_query", l_point_query},
     {"add_distance_joint", l_add_distance_joint},
     {"remove_distance_joint", l_remove_distance_joint},
     {"joint_count", l_joint_count},

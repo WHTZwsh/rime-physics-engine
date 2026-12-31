@@ -207,6 +207,9 @@ impl World {
             self.bodies[i].alive = false;
             self.bodies[i].gen = self.bodies[i].gen.wrapping_add(1);
             self.free.push(i as u32);
+            // 清除旧接触记录：槽位复用后新物体对必须重新触发 begin-contact 事件。
+            let idx = i as u64;
+            self.prev_pairs.retain(|&k| (k >> 32) != idx && (k & 0xffff_ffff) != idx);
             for j in &mut self.joints {
                 if j.alive && (j.body_a == handle || j.body_b == handle) {
                     j.alive = false;
@@ -299,6 +302,97 @@ impl World {
         self.joints.iter().filter(|j| j.alive).count()
     }
 
+    /// 射线投射：返回沿 dir（可为任意长度，内部归一化）方向 [0, max_t] 内的最近命中。
+    /// 起点 inside 刚体时 t=0、法线朝外。被过滤掩码排除的刚体不参与检测。
+    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<RayHit> {
+        if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
+            return None;
+        }
+        if !dir.x.is_finite() || !dir.y.is_finite() || !dir.z.is_finite() || !max_t.is_finite() || max_t <= 0.0 {
+            return None;
+        }
+        let len_sq = dir.len_sq();
+        if len_sq <= 1e-12 {
+            return None;
+        }
+        let dir_len = len_sq.sqrt();
+        let max_param = max_t / dir_len;
+        let mut best: Option<RayHit> = None;
+        for b in &self.bodies {
+            if !b.alive {
+                continue;
+            }
+            let hit = match b.shape {
+                Shape::Sphere { radius } => raycast_sphere(origin, dir, max_param, b.pos, radius, b.rot),
+                Shape::Box { half } => raycast_box(origin, dir, max_param, b.pos, b.rot, half),
+            };
+            if let Some((t_param, point, normal)) = hit {
+                let t = t_param * dir_len;
+                let better = match &best {
+                    None => true,
+                    Some(prev) => t < prev.t,
+                };
+                if better {
+                    best = Some(RayHit {
+                        handle: b.handle,
+                        t,
+                        point,
+                        normal,
+                    });
+                }
+            }
+        }
+        best
+    }
+
+    /// 点查询：返回距 point 有符号距离（外部为正、内部为负）最小的刚体及表面信息。
+    pub fn point_query(&self, point: Vec3) -> Option<PointHit> {
+        if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
+            return None;
+        }
+        let mut best: Option<PointHit> = None;
+        for b in &self.bodies {
+            if !b.alive {
+                continue;
+            }
+            let (dist, normal, surface) = match b.shape {
+                Shape::Sphere { radius } => {
+                    let r = radius.max(0.0);
+                    let d = point - b.pos;
+                    let l = d.len();
+                    if l > 1e-12 {
+                        let n = d * (1.0 / l);
+                        (l - r, n, b.pos + n * r)
+                    } else {
+                        (-r, Vec3::new(0.0, 1.0, 0.0), b.pos + Vec3::new(0.0, r, 0.0))
+                    }
+                }
+                Shape::Box { half } => {
+                    let h = half.abs();
+                    let inv = b.rot.conjugate();
+                    let q = inv.rotate(point - b.pos);
+                    let dist = crate::ccd::box_sdf(q, h);
+                    let n_local = crate::ccd::box_outward(q, h);
+                    let n = b.rot.rotate(n_local);
+                    (dist, n, point - n * dist)
+                }
+            };
+            let better = match &best {
+                None => true,
+                Some(prev) => dist < prev.distance,
+            };
+            if better {
+                best = Some(PointHit {
+                    handle: b.handle,
+                    distance: dist,
+                    point: surface,
+                    normal,
+                });
+            }
+        }
+        best
+    }
+
     pub fn joint_info(&self, i: usize) -> Option<JointInfo> {
         let mut seen = 0;
         for j in &self.joints {
@@ -340,6 +434,11 @@ impl World {
         self.snapshot_contacts();
     }
 
+    /// 碰撞过滤：双向掩码均匹配才允许碰撞（默认 group=1 / mask=0xFFFF 全通过）。
+    fn pair_allowed(a: &Body, b: &Body) -> bool {
+        (a.filter_group & b.filter_mask) != 0 && (b.filter_group & a.filter_mask) != 0
+    }
+
     /// 首次 TOI（单位秒），仅对启用 CCD 的动态球体生效。
     fn first_toi(&self, h: f32) -> Option<f32> {
         let mut best = h;
@@ -359,7 +458,7 @@ impl World {
                 if i == j || !b.alive {
                     continue;
                 }
-                if a.sleeping && b.sleeping {
+                if !Self::pair_allowed(a, b) {
                     continue;
                 }
                 if let Some((t, _)) = sweep_sphere(a.pos, radius, disp, b) {
@@ -386,7 +485,10 @@ impl World {
                     // 略微越过 TOI 建立接触流形，随后按剩余时间继续求解。
                     let first = (t + (h * 1e-4).min(h - t)).min(h);
                     self.substep(first);
-                    self.substep_ccd(h - first, depth + 1);
+                    let rest = h - first;
+                    if rest > 1e-9 {
+                        self.substep_ccd(rest, depth + 1);
+                    }
                     return;
                 }
             }
@@ -432,6 +534,9 @@ impl World {
         let mcount = self.manifolds.len();
         for mi in 0..mcount {
             let mut m = self.manifolds[mi];
+            if manifold_is_sensor(&self.bodies, &m) {
+                continue;
+            }
             let ai = m.a as usize;
             let bi = m.b as usize;
             let n = m.normal;
@@ -532,6 +637,9 @@ impl World {
                 if bi.sleeping && bj.sleeping {
                     continue;
                 }
+                if !Self::pair_allowed(bi, bj) {
+                    continue;
+                }
                 if i < j {
                     self.pairs.push((i, j));
                 } else {
@@ -581,6 +689,9 @@ impl World {
         let bodies = &self.bodies;
         let cache = &mut self.cache;
         for m in &mut self.manifolds {
+            if manifold_is_sensor(bodies, m) {
+                continue;
+            }
             let a = &bodies[m.a as usize];
             let b = &bodies[m.b as usize];
             let (ia, ib) = (a.inv_mass, b.inv_mass);
@@ -701,7 +812,7 @@ impl World {
                 Some(i) => i,
                 None => continue,
             };
-            if let Some(d) = prepare_joint(&mut self.bodies, ai, bi, &mut j, ji, h) {
+            if let Some(d) = prepare_joint(&mut self.bodies, ai, bi, &mut j, ji, h, self.warm_start_enabled) {
                 self.joints[ji].impulse = j.impulse;
                 self.joint_data.push(d);
             } else {
@@ -787,6 +898,9 @@ impl World {
         for _ in 0..self.velocity_iterations {
             for mi in 0..mcount {
                 let mut m = self.manifolds[mi];
+                if manifold_is_sensor(&self.bodies, &m) {
+                    continue;
+                }
                 let ai = m.a as usize;
                 let bi = m.b as usize;
                 let n = m.normal;
@@ -828,6 +942,9 @@ impl World {
         for _ in 0..self.position_iterations {
             for mi in 0..mcount {
                 let mut m = self.manifolds[mi];
+                if manifold_is_sensor(&self.bodies, &m) {
+                    continue;
+                }
                 let ai = m.a as usize;
                 let bi = m.b as usize;
                 let n = m.normal;
@@ -850,18 +967,25 @@ impl World {
             if !b.alive {
                 continue;
             }
+            let mut moved = false;
             match b.kind {
                 BodyKind::Dynamic => {
                     if !b.sleeping {
                         b.pos += (b.vel + b.pseudo_vel) * h;
                         b.rot = b.rot.integrate(b.ang_vel + b.pseudo_ang_vel, h);
+                        moved = true;
                     }
                 }
                 BodyKind::Kinematic => {
                     b.pos += b.vel * h;
                     b.rot = b.rot.integrate(b.ang_vel, h);
+                    moved = true;
                 }
                 BodyKind::Static => {}
+            }
+            // 位置积分后立即刷新 AABB，保证 step() 返回后外部查询读到的是最新包围盒。
+            if moved {
+                b.update_aabb();
             }
             b.pseudo_vel = Vec3::ZERO;
             b.pseudo_ang_vel = Vec3::ZERO;
@@ -895,20 +1019,26 @@ impl World {
         cur_pairs.clear();
         pending_events.clear();
         for m in manifolds.iter() {
-            let mut total = 0.0f32;
-            for q in &m.points[..m.count] {
-                total += q.normal_impulse;
-            }
-            if total > 1e-6 {
-                let key = ((m.a as u64) << 32) | (m.b as u64);
-                if !prev_pairs.contains(&key) {
-                    let mut info = contact_info_of(bodies, m);
-                    info.penetration = 0.0;
-                    pending_events.push(info);
+            let sensor = manifold_is_sensor(bodies, m);
+            if !sensor {
+                let mut total = 0.0f32;
+                for q in &m.points[..m.count] {
+                    total += q.normal_impulse;
                 }
-                cur_pairs.push(key);
+                if total <= 1e-6 {
+                    continue;
+                }
             }
+            let key = ((m.a as u64) << 32) | (m.b as u64);
+            let existed = prev_pairs.binary_search(&key).is_ok();
+            if !existed {
+                let mut info = contact_info_of(bodies, m);
+                info.penetration = 0.0;
+                pending_events.push(info);
+            }
+            cur_pairs.push(key);
         }
+        cur_pairs.sort_unstable();
         core::mem::swap(prev_pairs, cur_pairs);
         events.append(pending_events);
     }
@@ -917,13 +1047,17 @@ impl World {
         let World { manifolds, bodies, contacts, .. } = self;
         contacts.clear();
         for m in manifolds.iter() {
-            let mut total = 0.0f32;
-            for q in &m.points[..m.count] {
-                total += q.normal_impulse;
+            let sensor = manifold_is_sensor(bodies, m);
+            if !sensor {
+                let mut total = 0.0f32;
+                for q in &m.points[..m.count] {
+                    total += q.normal_impulse;
+                }
+                if total <= 1e-6 {
+                    continue;
+                }
             }
-            if total > 1e-6 {
-                contacts.push(contact_info_of(bodies, m));
-            }
+            contacts.push(contact_info_of(bodies, m));
         }
     }
 
@@ -1055,6 +1189,114 @@ fn apply_pair_pseudo(bodies: &mut [Body], ai: usize, bi: usize, impulse: Vec3, r
 
 const GRAVITATIONAL_CONSTANT: f32 = 6.67430e-11;
 const COULOMB_CONSTANT: f32 = 8.9875517923e9;
+
+/// 射线投射命中：t 为沿（归一化）方向的距离，point 为命中点，normal 为表面外法线。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RayHit {
+    pub handle: u32,
+    pub t: f32,
+    pub point: Vec3,
+    pub normal: Vec3,
+}
+
+/// 点查询命中：distance 为有符号距离（外部为正、内部为负），point 为最近表面点。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PointHit {
+    pub handle: u32,
+    pub distance: f32,
+    pub point: Vec3,
+    pub normal: Vec3,
+}
+
+fn manifold_is_sensor(bodies: &[Body], m: &Manifold) -> bool {
+    bodies[m.a as usize].sensor || bodies[m.b as usize].sensor
+}
+
+fn raycast_sphere(origin: Vec3, dir: Vec3, max_t: f32, center: Vec3, radius: f32, _rot: Quat) -> Option<(f32, Vec3, Vec3)> {
+    let _ = _rot;
+    let r = radius.max(0.0);
+    let m = origin - center;
+    let a = dir.len_sq();
+    let b = m.dot(dir);
+    let c = m.len_sq() - r * r;
+    if c <= 0.0 {
+        // 起点在球内：命中 t=0，法线取最近表面外向。
+        let n = if m.len_sq() > 1e-12 { m.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+        return Some((0.0, origin, n));
+    }
+    let disc = b * b - a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let t = (-b - disc.sqrt()) / a;
+    if t < 0.0 || t > max_t {
+        return None;
+    }
+    let point = origin + dir * t;
+    let n = (point - center).normalized();
+    Some((t, point, if n.len_sq() > 1e-12 { n } else { Vec3::new(0.0, 1.0, 0.0) }))
+}
+
+fn raycast_box(origin: Vec3, dir: Vec3, max_t: f32, center: Vec3, rot: Quat, half: Vec3) -> Option<(f32, Vec3, Vec3)> {
+    let h = half.abs();
+    let inv = rot.conjugate();
+    let p = inv.rotate(origin - center);
+    let v = inv.rotate(dir);
+    let a = v.len_sq();
+    if a <= 1e-12 {
+        return None;
+    }
+    let mut tmin = 0.0f32;
+    let mut tmax = max_t;
+    let mut tmin_axis = 0usize;
+    let mut tmin_sign = 1.0f32;
+    let mut inside = true;
+    for i in 0..3 {
+        let pi = p.component(i);
+        let vi = v.component(i);
+        let e = h.component(i);
+        if pi.abs() > e {
+            inside = false;
+        }
+        if vi.abs() < 1e-12 {
+            if pi.abs() > e {
+                return None;
+            }
+            continue;
+        }
+        let inv_v = 1.0 / vi;
+        let (mut t1, mut t2) = (((-e - pi) * inv_v), ((e - pi) * inv_v));
+        let mut sign = -1.0f32;
+        if t1 > t2 {
+            core::mem::swap(&mut t1, &mut t2);
+            sign = 1.0;
+        }
+        if t1 > tmin {
+            tmin = t1;
+            tmin_axis = i;
+            tmin_sign = sign;
+        }
+        tmax = tmax.min(t2);
+        if tmin > tmax {
+            return None;
+        }
+    }
+    if inside {
+        // 起点在盒内：命中 t=0，法线取最近面外向。
+        let n_local = crate::ccd::box_outward(p, h);
+        return Some((0.0, origin, rot.rotate(n_local)));
+    }
+    if tmin <= 0.0 || tmin > max_t {
+        return None;
+    }
+    let point_local = p + v * tmin;
+    let n_local = Vec3::axis(tmin_axis) * tmin_sign;
+    let point = rot.rotate(point_local) + center;
+    let normal = rot.rotate(n_local);
+    Some((tmin, point, normal))
+}
 
 fn submerged_volume(b: &Body, level: f32) -> f32 {
     match b.shape {

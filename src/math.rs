@@ -305,6 +305,19 @@ impl Quat {
         Quat { w: self.w, x: -self.x, y: -self.y, z: -self.z }
     }
 
+    /// 轴角构造四元数；轴为零或非有限时返回单位四元数。
+    pub fn from_axis_angle(axis: Vec3, angle: f32) -> Quat {
+        if !angle.is_finite() || !(axis.x.is_finite() && axis.y.is_finite() && axis.z.is_finite()) {
+            return Quat::IDENTITY;
+        }
+        let l = axis.len();
+        if l <= 1e-12 {
+            return Quat::IDENTITY;
+        }
+        let (s, c) = (0.5 * angle).sin_cos();
+        Quat { w: c, x: axis.x * (s / l), y: axis.y * (s / l), z: axis.z * (s / l) }
+    }
+
     #[inline]
     pub fn normalize(self) -> Quat {
         let l = (self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z).sqrt();

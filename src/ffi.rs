@@ -3,7 +3,33 @@ use crate::joint::JointInfo;
 use crate::math::{Quat, Vec3};
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.5.0\0";
+static VERSION: &[u8] = b"0.6.0\0";
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CRayHit {
+    pub handle: u32,
+    pub t: f32,
+    pub px: f32,
+    pub py: f32,
+    pub pz: f32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CPointHit {
+    pub handle: u32,
+    pub distance: f32,
+    pub px: f32,
+    pub py: f32,
+    pub pz: f32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+}
 
 #[inline]
 unsafe fn world<'a>(w: *mut World) -> Option<&'a mut World> {
@@ -624,6 +650,113 @@ pub unsafe extern "C" fn rime_world_get_joint_info(w: *mut World, index: u32, ou
     if let Some(wd) = world(w) {
         if let Some(info) = wd.joint_info(index as usize) {
             *out = info;
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_sensor(w: *mut World, id: u32, sensor: u32) {
+    if let Some(b) = body_mut(w, id) {
+        b.sensor = sensor != 0;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_is_sensor(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map(|b| b.sensor as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_filter(w: *mut World, id: u32, group: u32, mask: u32) {
+    if let Some(b) = body_mut(w, id) {
+        b.filter_group = group & 0xFFFF;
+        b.filter_mask = mask & 0xFFFF;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_filter_group(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map(|b| b.filter_group).unwrap_or(1)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_filter_mask(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map(|b| b.filter_mask).unwrap_or(0xFFFF)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_aabb(w: *mut World, id: u32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let mut min = Vec3::ZERO;
+    let mut max = Vec3::ZERO;
+    if let Some(wd) = world(w) {
+        if let Some(i) = wd.body_index(id) {
+            min = wd.bodies[i].aabb_min;
+            max = wd.bodies[i].aabb_max;
+        }
+    }
+    *out.add(0) = min.x;
+    *out.add(1) = min.y;
+    *out.add(2) = min.z;
+    *out.add(3) = max.x;
+    *out.add(4) = max.y;
+    *out.add(5) = max.z;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_raycast(
+    w: *mut World,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    max_t: f32,
+    out: *mut CRayHit,
+) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    if let Some(wd) = world(w) {
+        if let Some(hit) = wd.raycast(Vec3::new(ox, oy, oz), Vec3::new(dx, dy, dz), max_t) {
+            *out = CRayHit {
+                handle: hit.handle,
+                t: hit.t,
+                px: hit.point.x,
+                py: hit.point.y,
+                pz: hit.point.z,
+                nx: hit.normal.x,
+                ny: hit.normal.y,
+                nz: hit.normal.z,
+            };
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_point_query(w: *mut World, x: f32, y: f32, z: f32, out: *mut CPointHit) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    if let Some(wd) = world(w) {
+        if let Some(hit) = wd.point_query(Vec3::new(x, y, z)) {
+            *out = CPointHit {
+                handle: hit.handle,
+                distance: hit.distance,
+                px: hit.point.x,
+                py: hit.point.y,
+                pz: hit.point.z,
+                nx: hit.normal.x,
+                ny: hit.normal.y,
+                nz: hit.normal.z,
+            };
             return 1;
         }
     }

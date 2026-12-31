@@ -41,7 +41,7 @@ fn sign(v: f32) -> f32 {
 }
 
 /// 盒体有符号距离（局部坐标）：外部为正，内部为负。
-fn box_sdf(q: Vec3, half: Vec3) -> f32 {
+pub(crate) fn box_sdf(q: Vec3, half: Vec3) -> f32 {
     let dx = q.x.abs() - half.x;
     let dy = q.y.abs() - half.y;
     let dz = q.z.abs() - half.z;
@@ -56,7 +56,7 @@ fn box_sdf(q: Vec3, half: Vec3) -> f32 {
 }
 
 /// 盒体表面外法线（从盒指向查询点，局部坐标）。
-fn box_outward(q: Vec3, half: Vec3) -> Vec3 {
+pub(crate) fn box_outward(q: Vec3, half: Vec3) -> Vec3 {
     let dx = q.x.abs() - half.x;
     let dy = q.y.abs() - half.y;
     let dz = q.z.abs() - half.z;
@@ -117,8 +117,9 @@ fn sweep_sphere_box(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, rot: Quat,
     let mut hi = 1.0f32;
     let mut found = false;
     // 粗扫寻找第一次变号区间，再二分细化；迭代次数固定保证确定性。
-    for k in 0..12 {
-        let t = lo + (hi - lo) * (k as f32 / 12.0);
+    // 32 个样本足够覆盖薄壁掠射场景，仍保持 O(1)。
+    for k in 0..32 {
+        let t = lo + (hi - lo) * (k as f32 / 32.0);
         if f(t) <= 0.0 {
             hi = t;
             found = true;

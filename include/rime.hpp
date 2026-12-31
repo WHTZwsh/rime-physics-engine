@@ -115,6 +115,20 @@ public:
     void set_ccd_enabled(uint32_t id, bool enabled) { rime_body_set_ccd_enabled(w_, id, enabled ? 1u : 0u); }
     bool ccd_enabled(uint32_t id) const { return rime_body_get_ccd_enabled(w_, id) != 0; }
 
+    /* 0.6.0: sensors, filters, AABB query, raycast and point query */
+    void set_sensor(uint32_t id, bool sensor) { rime_body_set_sensor(w_, id, sensor ? 1u : 0u); }
+    bool is_sensor(uint32_t id) const { return rime_body_is_sensor(w_, id) != 0; }
+    void set_filter(uint32_t id, uint32_t group, uint32_t mask) { rime_body_set_filter(w_, id, group, mask); }
+    uint32_t filter_group(uint32_t id) const { return rime_body_get_filter_group(w_, id); }
+    uint32_t filter_mask(uint32_t id) const { return rime_body_get_filter_mask(w_, id); }
+    void aabb(uint32_t id, float out6[6]) const { rime_body_get_aabb(w_, id, out6); }
+    bool raycast(const Vec3& origin, const Vec3& dir, float max_t, RimeRayHit& out) const {
+        return rime_world_raycast(w_, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, max_t, &out) != 0;
+    }
+    bool point_query(const Vec3& point, RimePointHit& out) const {
+        return rime_world_point_query(w_, point.x, point.y, point.z, &out) != 0;
+    }
+
     uint32_t add_distance_joint(uint32_t a, uint32_t b, const Vec3& local_a, const Vec3& local_b,
                                 float length, float compliance = 0.0f, float damping = 0.0f) {
         return rime_world_add_distance_joint(w_, a, b, local_a.x, local_a.y, local_a.z,

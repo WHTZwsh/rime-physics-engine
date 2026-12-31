@@ -55,6 +55,7 @@ pub fn prepare_joint(
     j: &mut DistanceJoint,
     joint_index: usize,
     h: f32,
+    warm_start: bool,
 ) -> Option<JointSolverData> {
     let (a, b) = (&bodies[ai], &bodies[bi]);
     if a.inv_mass == 0.0 && b.inv_mass == 0.0 {
@@ -82,7 +83,7 @@ pub fn prepare_joint(
     let bias = (-(BETA / h) * (dist - j.length) - j.damping.clamp(0.0, 1.0) * vn)
         .clamp(-2.0 / h, 2.0 / h);
     let data = JointSolverData { ai, bi, ra, rb, n, mass, soft, bias, joint_index };
-    if j.impulse != 0.0 {
+    if warm_start && j.impulse != 0.0 {
         apply_pair(bodies, ai, bi, n * j.impulse, ra, rb);
     }
     Some(data)

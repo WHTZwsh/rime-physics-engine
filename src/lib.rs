@@ -11,4 +11,4 @@ pub use body::{Body, BodyKind};
 pub use joint::{DistanceJoint, JointInfo};
 pub use math::{Mat3, Quat, Vec3};
 pub use shape::Shape;
-pub use world::{ContactInfo, World};
+pub use world::{ContactInfo, PointHit, RayHit, World};

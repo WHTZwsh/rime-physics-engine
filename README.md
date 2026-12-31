@@ -2,10 +2,10 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.5.0`
+- 版本：`0.6.0`
 - 许可证：MIT
 - 核心动态库体积：约 **400 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.16 MB**
-- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；30 项物理回归 / 新算法 / 物理定律测试全部通过
+- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；43 项物理回归 / 新算法 / 物理定律 / 查询与过滤特性测试全部通过
 
 ---
 
@@ -23,6 +23,8 @@
 | 休眠 | 速度阈值 + 时间阈值自动休眠，动态 / 运动学刚体接触唤醒；关闭休眠时立即唤醒全部休眠刚体 |
 | 物理定律 | 万有引力（N 体平方反比）、库仑力与洛伦兹力、二次空气阻力、阿基米德浮力；距离关节柔度提供胡克弹性；默认全部关闭，旧场景行为不变 |
 | 事件 | 每个子步记录“新接触对”事件（法向 / 切向冲量、接触点、法线）；步末提供接触快照 |
+| 空间查询（0.6.0） | 射线投射（raycast，球解析 + 盒 slab，返回命中体 / 距离 / 点 / 表面外法线）、点查询（有符号距离，外部为正内部为负）；起点位于体内时 t=0、法线朝外 |
+| 传感器与过滤（0.6.0） | 传感器刚体（sensor，只报接触事件不产生碰撞响应）；碰撞过滤（group / mask 双向掩码，默认全通过）；`rime_body_get_aabb` 查询世界空间包围盒 |
 | 材质 | 逐刚体 `friction`、`static_friction`、`rolling_friction`、`ccd_enabled`、`restitution`、`linear/angular damping`、`gravity_scale` |
 | 内存 | 槽位池 + 句柄代数（generation）防悬空句柄；稳态运行无堆分配；`memory_usage()` 可查询 |
 | 平台 | Linux / macOS / Windows（Rust 支持的目标）；Android（NDK 交叉编译，已产出 arm64-v8a / x86_64） |
@@ -155,7 +157,7 @@ rime-physics-engine/
 
 内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.85 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节默认关闭，未启用时仅在原循环上增加一次布尔判断。
 
-回归测试（`cargo test --release`，30 项，约 0.3 s）：
+回归测试（`cargo test --release`，43 项，约 0.4 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -170,6 +172,7 @@ rime-physics-engine/
 - 新算法 7 项（`tests/algorithms.rs`）：高速 CCD 防薄壁隧穿（含旋转盒体）、滚动阻力耗散、静摩擦锁止低速滑动、刚性 / 柔度距离关节与删除失效、C ABI 休眠 / 热启动开关往返与版本字符串一致、以及 180 步组合场景逐位确定性
 - 运行时开关 2 项：关闭休眠立即唤醒已休眠刚体并保持唤醒；通过 `set_warm_start_enabled(false)` 关闭热启动后 8 层盒堆叠坍塌
 - 物理定律 6 项（`tests/laws.rs`）：万有引力平方反比与牛顿第三定律（总动量守恒）、库仑力同斥异吸、洛伦兹力 `q v × B`、二次空气阻力、阿基米德浮力（全浸 / 半浸球体与中性浮力）
+- 查询与过滤 13 项（`tests/features.rs`，0.6.0）：`step()` 后 AABB 立即刷新、删除刚体清空旧接触记录（槽位复用后重新触发 begin-contact）、传感器刚体穿透不阻挡且恰触发一次事件、碰撞过滤穿透与恢复、raycast 命中球 / 旋转盒 / 最大距离 / 未命中 / 体内起点 / 非单位方向、点查询最近体与体内负距离、CCD 薄壁回归、CCD + 关节全程无 NaN、新字段默认值
 
 ---
 
@@ -418,7 +421,7 @@ typedef struct RimeJointInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.5.0"` 静态字符串 |
+| `rime_version()` | `"0.6.0"` 静态字符串 |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -485,6 +488,7 @@ typedef struct RimeJointInfo {
 - 形状仅支持球与长方体（无凸包 / 网格 / 胶囊 / 圆柱 / 复合形状）。
 - CCD 仅对显式启用 `ccd_enabled` 的动态球体生效，扫掠目标为球体或旋转盒体；盒体自身与动态盒体暂不参与 CCD。单步递归切分深度上限为 4，极端速度下仍建议 `dt ≤ 1/60`。
 - 关节仅提供距离关节（支持柔度与阻尼，可等效弹簧）；无铰链 / 滑动 / 固定等关节，无软体、流体、布料。
+- 碰撞过滤为 group / mask 双向掩码（16 位）；无按形状对（shape pair）或逐接触的细粒度过滤，传感器无进入 / 离开分离事件（离开后再次进入会再次触发 begin）。
 - 滚动阻力采用法向力前移近似模型（Crr ∈ [0, 1]），不建模接触面形变与滞回回弹。
 - 接触求解采用逐接触顺序冲量；热启动按上一子步缓存（无持久接触流形与 feature id），高层堆叠在极端压力下仍可能有轻微抖动，对 `≤ 10` 层堆叠实测稳定。
 - 盒-盒窄相未实现持久接触流形缓存（无 feature id 匹配），高频接触下略增加 CPU 开销。
@@ -499,6 +503,16 @@ typedef struct RimeJointInfo {
 ---
 
 ## 9.1 更新记录
+
+### 0.6.0
+
+- 新增**射线投射与点查询**：`World::raycast`（球体解析求交 + 盒体 slab，dir 任意长度、`t` 为真实距离，起点在体内返回 t=0 且法线朝外）与 `World::point_query`（有符号距离，外部为正、内部为负）；C ABI 新增 `RimeRayHit` / `RimePointHit` 与 `rime_world_raycast` / `rime_world_point_query`，同步 C++ / Python / Java / Lua。
+- 新增**传感器刚体**：`Body::sensor`（默认关闭），传感器只产生接触事件、不产生碰撞响应与位置修正；`rime_body_set_sensor` / `rime_body_is_sensor`。
+- 新增**碰撞过滤**：`Body::filter_group` / `filter_mask`（16 位双向掩码，默认 `1` / `0xFFFF` 全通过），宽相与 CCD TOI 同步过滤；`rime_body_set_filter` / `rime_body_get_filter_group` / `rime_body_get_filter_mask`。
+- 新增 `rime_body_get_aabb`：`step()` 返回后 AABB 立即反映最新位置（修复此前滞后一个子步的缺陷）。
+- 修复：`remove_body` 清除旧接触记录，槽位复用后新物体对能重新触发 begin-contact 事件；TOI 恰好等于整步时不再执行 h=0 空子步（避免距离关节柔度除零产生 NaN）；距离关节热启动现在跟随 `warm_start_enabled` 开关（此前始终生效，与接触热启动行为不一致）。
+- 优化：`record_events` 由线性查重改为有序对 + 二分查找（大量接触时每子步 O(n²) → O(n log n)）；CCD 盒体粗扫样本 12 → 32，薄壁掠射更鲁棒。
+- `Quat::from_axis_angle` 新增（轴角构造四元数）；新增 13 项查询与过滤特性测试（`tests/features.rs`），测试总数 30 → 43；`make test` 覆盖 Rust / C / C++ / Python / Java，`make lua` 覆盖 Lua 5.4，`make android` 产出 arm64-v8a / x86_64。
 
 ### 0.5.0
 

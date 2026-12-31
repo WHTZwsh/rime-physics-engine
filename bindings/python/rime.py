@@ -56,6 +56,54 @@ class RimeJointInfo(ctypes.Structure):
         return "RimeJointInfo(%r)" % self.to_dict()
 
 
+class RimeRayHit(ctypes.Structure):
+    _fields_ = [
+        ("handle", ctypes.c_uint32),
+        ("t", ctypes.c_float),
+        ("px", ctypes.c_float),
+        ("py", ctypes.c_float),
+        ("pz", ctypes.c_float),
+        ("nx", ctypes.c_float),
+        ("ny", ctypes.c_float),
+        ("nz", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "handle": self.handle,
+            "t": self.t,
+            "point": (self.px, self.py, self.pz),
+            "normal": (self.nx, self.ny, self.nz),
+        }
+
+    def __repr__(self):
+        return "RimeRayHit(%r)" % self.to_dict()
+
+
+class RimePointHit(ctypes.Structure):
+    _fields_ = [
+        ("handle", ctypes.c_uint32),
+        ("distance", ctypes.c_float),
+        ("px", ctypes.c_float),
+        ("py", ctypes.c_float),
+        ("pz", ctypes.c_float),
+        ("nx", ctypes.c_float),
+        ("ny", ctypes.c_float),
+        ("nz", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "handle": self.handle,
+            "distance": self.distance,
+            "point": (self.px, self.py, self.pz),
+            "normal": (self.nx, self.ny, self.nz),
+        }
+
+    def __repr__(self):
+        return "RimePointHit(%r)" % self.to_dict()
+
+
 def _find_library():
     env = os.environ.get("RIME_LIB")
     here = os.path.dirname(os.path.abspath(__file__))
@@ -187,6 +235,19 @@ def _configure(lib):
     lib.rime_world_joint_count.restype = c_uint32
     lib.rime_world_get_joint_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeJointInfo)]
     lib.rime_world_get_joint_info.restype = c_uint32
+    lib.rime_body_set_sensor.argtypes = [c_void_p, c_uint32, c_uint32]
+    lib.rime_body_is_sensor.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_is_sensor.restype = c_uint32
+    lib.rime_body_set_filter.argtypes = [c_void_p, c_uint32, c_uint32, c_uint32]
+    lib.rime_body_get_filter_group.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_filter_group.restype = c_uint32
+    lib.rime_body_get_filter_mask.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_filter_mask.restype = c_uint32
+    lib.rime_body_get_aabb.argtypes = [c_void_p, c_uint32, ctypes.POINTER(ctypes.c_float)]
+    lib.rime_world_raycast.argtypes = [c_void_p] + [c_float] * 7 + [ctypes.POINTER(RimeRayHit)]
+    lib.rime_world_raycast.restype = c_uint32
+    lib.rime_world_point_query.argtypes = [c_void_p, c_float, c_float, c_float, ctypes.POINTER(RimePointHit)]
+    lib.rime_world_point_query.restype = c_uint32
     return lib
 
 
@@ -436,6 +497,37 @@ class World:
 
     def ccd_enabled(self, body):
         return bool(self._lib.rime_body_get_ccd_enabled(self._p(), body))
+
+    def set_sensor(self, body, sensor):
+        self._lib.rime_body_set_sensor(self._p(), body, 1 if sensor else 0)
+
+    def is_sensor(self, body):
+        return bool(self._lib.rime_body_is_sensor(self._p(), body))
+
+    def set_filter(self, body, group, mask=0xFFFF):
+        self._lib.rime_body_set_filter(self._p(), body, group & 0xFFFF, mask & 0xFFFF)
+
+    def filter_group(self, body):
+        return self._lib.rime_body_get_filter_group(self._p(), body)
+
+    def filter_mask(self, body):
+        return self._lib.rime_body_get_filter_mask(self._p(), body)
+
+    def aabb(self, body):
+        out = (ctypes.c_float * 6)()
+        self._lib.rime_body_get_aabb(self._p(), body, out)
+        return tuple(out)
+
+    def raycast(self, origin, direction, max_t):
+        hit = RimeRayHit()
+        ok = self._lib.rime_world_raycast(self._p(), origin[0], origin[1], origin[2],
+                                          direction[0], direction[1], direction[2], max_t, ctypes.byref(hit))
+        return hit.to_dict() if ok else None
+
+    def point_query(self, point):
+        hit = RimePointHit()
+        ok = self._lib.rime_world_point_query(self._p(), point[0], point[1], point[2], ctypes.byref(hit))
+        return hit.to_dict() if ok else None
 
     def add_distance_joint(self, a, b, length, local_a=(0.0, 0.0, 0.0),
                            local_b=(0.0, 0.0, 0.0), compliance=0.0, damping=0.0):
