@@ -81,6 +81,40 @@ public final class RimeDemo {
                     || !w.removeSpringJoint(sh) || w.springCount() != 0) {
                 throw new AssertionError("0.7.0 realism failed");
             }
+
+            // 0.8.0: 移动实体动作优化与 5 个新增物理定律
+            try (RimeWorld w3 = new RimeWorld()) {
+                w3.setMotionOptimizationEnabled(true);
+                w3.setMaxSpeed(30f);
+                w3.setGyroscopicEnabled(true);
+                w3.setBernoulliEnabled(true);
+                w3.setFlowGradient(0f, 2f, 0f);
+                w3.setGasTemperature(300f);
+                w3.setThermalEnabled(true);
+                w3.setAmbientTemperature(280f);
+                w3.setRadiationEnabled(true);
+                int ob = w3.addSphere(0.25f, 1000f, 0f, 10f, 0f);
+                w3.setVelocity(ob, 20f, 0f, 0f);
+                w3.setTemperature(ob, 400f);
+                w3.setHeatCapacity(ob, 10f);
+                w3.setHeatTransfer(ob, 0.5f);
+                w3.setEmissivity(ob, 0.8f);
+                for (int i = 0; i < 60; ++i) w3.step(1f / 60f);
+                float[] ov = w3.getVelocity(ob);
+                double speed = Math.sqrt(ov[0] * ov[0] + ov[1] * ov[1] + ov[2] * ov[2]);
+                float temp = w3.getTemperature(ob);
+                float ke = w3.getKineticEnergy(ob);
+                System.out.printf("optimization: motion=%s speed=%.2f gyro=%s bernoulli=%s gasT=%.1f thermal=%s temp=%.2f ke=%.2f%n",
+                        w3.isMotionOptimizationEnabled(), speed, w3.isGyroscopicEnabled(),
+                        w3.isBernoulliEnabled(), w3.getGasTemperature(), w3.isThermalEnabled(), temp, ke);
+                if (!w3.isMotionOptimizationEnabled() || w3.getMaxSpeed() != 30f
+                        || !w3.isGyroscopicEnabled() || !w3.isBernoulliEnabled()
+                        || w3.getFlowGradient()[1] != 2f || w3.getGasTemperature() != 300f
+                        || !w3.isThermalEnabled() || !w3.isRadiationEnabled()
+                        || !(temp > 280f && temp < 400f) || speed > 30.001 || ke <= 0f) {
+                    throw new AssertionError("0.8.0 optimization failed");
+                }
+            }
         }
         System.out.println("java binding OK");
     }

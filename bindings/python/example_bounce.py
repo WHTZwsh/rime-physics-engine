@@ -81,6 +81,37 @@ def main():
             w.wind(), w.magnus_enabled(), w.fixed_substeps(), w.material(rball), sh, si["force"]))
         assert w.wind() == (1.0, 0.0, 0.0) and w.magnus_enabled() and w.fixed_substeps() == 4
         assert w.remove_spring_joint(sh) and w.spring_count() == 0
+
+        # 0.8.0: 移动实体动作优化与 5 个新增物理定律
+        w3 = rime.World()
+        w3.set_motion_optimization_enabled(True)
+        w3.set_max_speed(30.0)
+        w3.set_gyroscopic_enabled(True)
+        w3.set_bernoulli_enabled(True)
+        w3.set_flow_gradient(0.0, 2.0, 0.0)
+        w3.set_gas_temperature(300.0)
+        w3.set_thermal_enabled(True)
+        w3.set_ambient_temperature(280.0)
+        w3.set_radiation_enabled(True)
+        ob = w3.add_sphere(0.25, 1000.0, 0.0, 10.0, 0.0)
+        w3.set_velocity(ob, 20.0, 0.0, 0.0)
+        w3.set_temperature(ob, 400.0)
+        w3.set_heat_capacity(ob, 10.0)
+        w3.set_heat_transfer(ob, 0.5)
+        w3.set_emissivity(ob, 0.8)
+        for _ in range(60):
+            w3.step(1.0 / 60.0)
+        v = w3.velocity(ob)
+        speed = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+        temp = w3.temperature(ob)
+        ke = w3.kinetic_energy(ob)
+        print("optimization: motion=%s speed=%.2f gyro=%s bernoulli=%s gasT=%.1f thermal=%s temp=%.2f ke=%.2f" % (
+            w3.motion_optimization_enabled(), speed, w3.gyroscopic_enabled(),
+            w3.bernoulli_enabled(), w3.gas_temperature(), w3.thermal_enabled(), temp, ke))
+        assert w3.motion_optimization_enabled() and w3.max_speed() == 30.0
+        assert w3.gyroscopic_enabled() and w3.bernoulli_enabled() and w3.flow_gradient() == (0.0, 2.0, 0.0)
+        assert w3.gas_temperature() == 300.0 and w3.thermal_enabled() and w3.radiation_enabled()
+        assert 280.0 < temp < 400.0 and speed <= 30.001 and ke > 0.0
     print("python binding OK")
 
 

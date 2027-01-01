@@ -4,8 +4,10 @@ use crate::collide::{collide, Manifold};
 use crate::joint::{prepare_joint, solve_joint, DistanceJoint, JointInfo, JointSolverData};
 use crate::material::{self, MaterialPreset};
 use crate::math::{Quat, Vec3};
+use crate::optimizer;
 use crate::shape::Shape;
 use crate::spring::{self, SpringInfo, SpringJoint};
+use crate::thermal;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,6 +52,15 @@ pub struct World {
     pub frame_omega: Vec3,
     pub frame_origin: Vec3,
     pub fixed_substeps: u32,
+    pub motion_optimization_enabled: bool,
+    pub max_speed: f32,
+    pub gyroscopic_enabled: bool,
+    pub bernoulli_enabled: bool,
+    pub flow_gradient: Vec3,
+    pub gas_temperature: f32,
+    pub thermal_enabled: bool,
+    pub ambient_temperature: f32,
+    pub radiation_enabled: bool,
     springs: Vec<SpringJoint>,
     spring_free: Vec<u32>,
     order: Vec<u32>,
@@ -104,6 +115,15 @@ impl World {
             frame_omega: Vec3::ZERO,
             frame_origin: Vec3::ZERO,
             fixed_substeps: 1,
+            motion_optimization_enabled: false,
+            max_speed: 0.0,
+            gyroscopic_enabled: false,
+            bernoulli_enabled: false,
+            flow_gradient: Vec3::ZERO,
+            gas_temperature: 0.0,
+            thermal_enabled: false,
+            ambient_temperature: 293.15,
+            radiation_enabled: false,
             springs: Vec::new(),
             spring_free: Vec::new(),
             order: Vec::new(),
@@ -163,7 +183,7 @@ impl World {
         }
     }
 
-    fn finite_vec(v: Vec3) -> bool {
+    pub(crate) fn finite_vec(v: Vec3) -> bool {
         v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
     }
 
@@ -227,6 +247,59 @@ impl World {
         if self.max_substeps < n {
             self.max_substeps = n;
         }
+    }
+
+    /// 移动实体动作优化总开关：CFL 自适应子步、解析阻力积分、动量数值守卫与能量休眠。
+    pub fn set_motion_optimization_enabled(&mut self, enabled: bool) {
+        self.motion_optimization_enabled = enabled;
+    }
+
+    /// 速度上限（m/s，0 表示不限制）；超过上限时按动量方向等比缩放，防止数值爆炸。
+    pub fn set_max_speed(&mut self, speed: f32) {
+        if speed.is_finite() && speed >= 0.0 {
+            self.max_speed = speed;
+        }
+    }
+
+    /// 欧拉刚体旋转方程（角动量守恒 / 陀螺进动）。
+    pub fn set_gyroscopic_enabled(&mut self, enabled: bool) {
+        self.gyroscopic_enabled = enabled;
+    }
+
+    /// 伯努利压差升力：`F = ½ρV·∇|v_rel|²`。
+    pub fn set_bernoulli_enabled(&mut self, enabled: bool) {
+        self.bernoulli_enabled = enabled;
+    }
+
+    /// 流场速度平方梯度 `∇|v|²`（m/s²），由伯努利原理产生压强梯度。
+    pub fn set_flow_gradient(&mut self, x: f32, y: f32, z: f32) {
+        if Self::finite_vec(Vec3::new(x, y, z)) {
+            self.flow_gradient = Vec3::new(x, y, z);
+        }
+    }
+
+    /// 理想气体状态方程环境气温（K；<=0 表示关闭密度-温度修正）。
+    pub fn set_gas_temperature(&mut self, kelvin: f32) {
+        if kelvin.is_finite() && kelvin >= 0.0 {
+            self.gas_temperature = kelvin;
+        }
+    }
+
+    /// 牛顿冷却定律（热传导）开关。
+    pub fn set_thermal_enabled(&mut self, enabled: bool) {
+        self.thermal_enabled = enabled;
+    }
+
+    /// 环境温度（K）。
+    pub fn set_ambient_temperature(&mut self, kelvin: f32) {
+        if kelvin.is_finite() && kelvin > 0.0 {
+            self.ambient_temperature = kelvin;
+        }
+    }
+
+    /// 斯特藩-玻尔兹曼热辐射定律开关。
+    pub fn set_radiation_enabled(&mut self, enabled: bool) {
+        self.radiation_enabled = enabled;
     }
 
     pub fn set_body_material(&mut self, handle: u32, preset: MaterialPreset) -> bool {
@@ -642,8 +715,14 @@ impl World {
             return;
         }
         let dt = dt.min(0.5);
-        let base = ((dt / self.max_substep_dt).ceil() as u32).clamp(1, self.max_substeps);
-        let n = base.max(self.fixed_substeps).max(1);
+        let n = optimizer::safe_substeps(
+            &self.bodies,
+            dt,
+            self.max_substep_dt,
+            self.max_substeps,
+            self.fixed_substeps,
+            self.motion_optimization_enabled,
+        );
         let h = dt / n as f32;
         for _ in 0..n {
             self.substep_ccd(h, 0);
@@ -714,6 +793,13 @@ impl World {
     }
 
     fn substep(&mut self, h: f32) {
+        thermal::apply_thermal(
+            &mut self.bodies,
+            h,
+            self.ambient_temperature,
+            self.thermal_enabled,
+            self.radiation_enabled,
+        );
         self.integrate_forces(h);
         for b in &mut self.bodies {
             if !b.alive {
@@ -741,6 +827,12 @@ impl World {
         self.record_events();
         self.store_cache();
         self.integrate_positions(h);
+        if self.motion_optimization_enabled || self.max_speed > 0.0 {
+            let max_speed = self.max_speed;
+            for b in &mut self.bodies {
+                optimizer::sanitize_motion(b, max_speed);
+            }
+        }
         self.update_sleep(h);
     }
 
@@ -794,6 +886,16 @@ impl World {
         self.cache = cache;
     }
 
+    /// 高度与温度修正后的空气密度（指数大气 + 理想气体状态方程）。
+    fn air_density_at(&self, y: f32) -> f32 {
+        let rho = thermal::ideal_gas_density(self.air_density, self.gas_temperature);
+        if self.atmosphere_enabled {
+            rho * (-y.max(0.0) / 8500.0).exp()
+        } else {
+            rho
+        }
+    }
+
     fn integrate_forces(&mut self, h: f32) {
         spring::apply_springs(&mut self.bodies, &mut self.springs, &mut self.spring_free);
         self.apply_field_forces();
@@ -801,6 +903,12 @@ impl World {
         let fluid_density = self.fluid_density;
         let fluid_level = self.fluid_level;
         let added_mass_enabled = self.added_mass_enabled;
+        let optimized = self.motion_optimization_enabled;
+        let gyro = self.gyroscopic_enabled;
+        let rho_air_base = thermal::ideal_gas_density(self.air_density, self.gas_temperature);
+        let atmosphere_enabled = self.atmosphere_enabled;
+        let air_viscosity = self.air_viscosity;
+        let fluid_viscosity = self.fluid_viscosity;
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -828,10 +936,32 @@ impl World {
                 b.inv_mass
             };
             let acc = (g * b.gravity_scale * b.mass + b.force) * inv_mass_eff;
-            let lv = 1.0 / (1.0 + h * b.linear_damping.max(0.0));
-            b.vel = (b.vel + acc * h) * lv;
-            let av = 1.0 / (1.0 + h * b.angular_damping.max(0.0));
-            b.ang_vel = (b.ang_vel + b.inv_inertia_world.mul_vec(b.torque) * h) * av;
+            // 欧拉旋转方程：开启时按角动量定理 L(t+h)=L+τh 精确积分，保证自由进动守恒。
+            let base_w = if gyro {
+                optimizer::integrate_angular_momentum(b, h)
+            } else {
+                b.ang_vel + b.inv_inertia_world.mul_vec(b.torque) * h
+            };
+            if optimized {
+                // 依据牛顿第二定律与 Stokes / Newton 阻力解析解更新移动实体，
+                // 避免大步长显式积分的终端速度超调与自旋数值发散。
+                let rho_air = if atmosphere_enabled {
+                    rho_air_base * (-b.pos.y.max(0.0) / 8500.0).exp()
+                } else {
+                    rho_air_base
+                };
+                let (k_lin, k_quad, k_ang) = optimizer::drag_rates(
+                    b, inv_mass_eff, rho_air, air_viscosity, fluid_density, fluid_level, fluid_viscosity,
+                );
+                let v = optimizer::integrate_viscous(b.vel, acc, h, k_lin);
+                b.vel = optimizer::quadratic_damp(v, h, k_quad);
+                b.ang_vel = base_w / (1.0 + h * k_ang);
+            } else {
+                let lv = 1.0 / (1.0 + h * b.linear_damping.max(0.0));
+                b.vel = (b.vel + acc * h) * lv;
+                let av = 1.0 / (1.0 + h * b.angular_damping.max(0.0));
+                b.ang_vel = base_w * av;
+            }
             b.force = Vec3::ZERO;
             b.torque = Vec3::ZERO;
         }
@@ -1214,6 +1344,7 @@ impl World {
     }
 
     fn integrate_positions(&mut self, h: f32) {
+        let precise_rot = self.gyroscopic_enabled || self.motion_optimization_enabled;
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -1223,7 +1354,23 @@ impl World {
                 BodyKind::Dynamic => {
                     if !b.sleeping {
                         b.pos += (b.vel + b.pseudo_vel) * h;
-                        b.rot = b.rot.integrate(b.ang_vel + b.pseudo_ang_vel, h);
+                        let w = b.ang_vel + b.pseudo_ang_vel;
+                        if self.gyroscopic_enabled && b.inv_inertia_local.x > 0.0
+                            && b.inv_inertia_local.y > 0.0 && b.inv_inertia_local.z > 0.0
+                        {
+                            // 角动量守恒：L 固定在子步内，RK4 推进姿态后由 L 反解 ω。
+                            let l = optimizer::world_angular_momentum(b);
+                            b.rot = optimizer::integrate_orientation_rk4(b, l, h);
+                            b.ang_vel = optimizer::omega_from_angular_momentum(
+                                &b.rot, l, b.inv_inertia_local,
+                            ) + b.pseudo_ang_vel;
+                        } else {
+                            b.rot = if precise_rot {
+                                b.rot.integrate_midpoint(w, h)
+                            } else {
+                                b.rot.integrate(w, h)
+                            };
+                        }
                         moved = true;
                     }
                 }
@@ -1247,9 +1394,18 @@ impl World {
         if !self.sleep_enabled {
             return;
         }
+        let energy_aware = self.motion_optimization_enabled;
         for b in &mut self.bodies {
             if b.alive && b.kind == BodyKind::Dynamic && !b.sleeping {
-                if b.vel.len_sq() < 0.0025 && b.ang_vel.len_sq() < 0.01 {
+                // 优化器开启时按动能与外力功率判断静止，避免大惯量旋转体被误判休眠。
+                let quiet = if energy_aware {
+                    let specific_ke = optimizer::kinetic_energy(b) / b.mass.max(1e-6);
+                    let force_acc = b.force.len() * b.inv_mass;
+                    specific_ke < 0.00125 && force_acc < 0.05 && b.torque.len() < 0.01
+                } else {
+                    b.vel.len_sq() < 0.0025 && b.ang_vel.len_sq() < 0.01
+                };
+                if quiet {
                     b.sleep_time += h;
                     if b.sleep_time >= 0.5 {
                         b.sleeping = true;
@@ -1549,7 +1705,7 @@ fn raycast_box(origin: Vec3, dir: Vec3, max_t: f32, center: Vec3, rot: Quat, hal
     Some((tmin, point, normal))
 }
 
-fn submerged_volume(b: &Body, level: f32) -> f32 {
+pub(crate) fn submerged_volume(b: &Body, level: f32) -> f32 {
     match b.shape {
         Shape::Sphere { radius } => {
             let r = radius.max(0.0);
@@ -1577,12 +1733,13 @@ impl World {
         let fluid_level = self.fluid_level;
         let fluid_viscosity = self.fluid_viscosity;
         let fluid_flow = self.fluid_flow;
-        let air_density = self.air_density;
         let air_viscosity = self.air_viscosity;
         let wind = self.wind;
         let magnus_enabled = self.magnus_enabled;
         let magnus_coeff = self.magnus_coefficient;
-        let atmosphere_enabled = self.atmosphere_enabled;
+        let bernoulli_enabled = self.bernoulli_enabled;
+        let flow_gradient = self.flow_gradient;
+        let optimized = self.motion_optimization_enabled;
         let frame_omega = self.frame_omega;
         let frame_origin = self.frame_origin;
         let gravity = self.gravity;
@@ -1624,25 +1781,23 @@ impl World {
             if em && b.charge != 0.0 && bfield.len_sq() > 0.0 {
                 force += b.vel.cross(bfield) * b.charge;
             }
-            // 指数大气（对流层尺度高度 8500 m）：高度越高空气越稀薄。
-            let rho_air = if atmosphere_enabled {
-                air_density * (-b.pos.y.max(0.0) / 8500.0).exp()
-            } else {
-                air_density
-            };
+            // 指数大气（对流层尺度高度 8500 m）+ 理想气体状态方程（温度修正空气密度）。
+            let rho_air = self.air_density_at(b.pos.y);
             let v_air = b.vel - wind;
             let r_eq = material::equivalent_radius(b.shape);
             if rho_air > 0.0 {
-                if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
-                    let speed = v_air.len();
-                    if speed > 0.0 {
-                        force += v_air * (-0.5 * rho_air * b.drag_coefficient * b.drag_area * speed);
+                if !optimized {
+                    if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
+                        let speed = v_air.len();
+                        if speed > 0.0 {
+                            force += v_air * (-0.5 * rho_air * b.drag_coefficient * b.drag_area * speed);
+                        }
                     }
-                }
-                // Stokes 线性粘滞阻力与球体自旋粘滞阻尼（低雷诺数解析解）
-                if air_viscosity > 0.0 {
-                    force += v_air * (-6.0 * std::f32::consts::PI * air_viscosity * r_eq);
-                    torque += b.ang_vel * (-8.0 * std::f32::consts::PI * air_viscosity * r_eq * r_eq * r_eq);
+                    // Stokes 线性粘滞阻力与球体自旋粘滞阻尼（低雷诺数解析解）
+                    if air_viscosity > 0.0 {
+                        force += v_air * (-6.0 * std::f32::consts::PI * air_viscosity * r_eq);
+                        torque += b.ang_vel * (-8.0 * std::f32::consts::PI * air_viscosity * r_eq * r_eq * r_eq);
+                    }
                 }
                 // 马格努斯效应：旋转球在气流中受 F = Cm·ρ·A·r·(ω × v_rel)
                 if magnus_enabled && magnus_coeff > 0.0 && b.magnus_factor > 0.0
@@ -1652,24 +1807,33 @@ impl World {
                         * (magnus_coeff * b.magnus_factor * rho_air * b.drag_area * r_eq);
                 }
             }
+            let mut vsub = 0.0f32;
             if fluid_density > 0.0 {
-                let vsub = submerged_volume(&b, fluid_level);
+                vsub = submerged_volume(&b, fluid_level);
                 if vsub > 0.0 {
                     let volume = b.shape.volume().max(1e-9);
                     let frac = (vsub / volume).clamp(0.0, 1.0);
                     force += gravity * (-fluid_density * vsub);
-                    let v_rel = b.vel - fluid_flow;
-                    if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
-                        let speed = v_rel.len();
-                        if speed > 0.0 {
-                            force += v_rel * (-0.5 * fluid_density * b.drag_coefficient * b.drag_area * speed * frac);
+                    if !optimized {
+                        let v_rel = b.vel - fluid_flow;
+                        if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
+                            let speed = v_rel.len();
+                            if speed > 0.0 {
+                                force += v_rel * (-0.5 * fluid_density * b.drag_coefficient * b.drag_area * speed * frac);
+                            }
+                        }
+                        if fluid_viscosity > 0.0 {
+                            force += v_rel * (-6.0 * std::f32::consts::PI * fluid_viscosity * r_eq * frac);
+                            torque += b.ang_vel * (-8.0 * std::f32::consts::PI * fluid_viscosity * r_eq * r_eq * r_eq * frac);
                         }
                     }
-                    if fluid_viscosity > 0.0 {
-                        force += v_rel * (-6.0 * std::f32::consts::PI * fluid_viscosity * r_eq * frac);
-                        torque += b.ang_vel * (-8.0 * std::f32::consts::PI * fluid_viscosity * r_eq * r_eq * r_eq * frac);
-                    }
                 }
+            }
+            // 伯努利原理：沿流线 p + ½ρ|v|² = const ⇒ ∇p = −½ρ∇|v|²，
+            // 体积 V 上的压力梯度力 F = −V∇p = ½ρV·∇|v_rel|²。
+            if bernoulli_enabled && flow_gradient.len_sq() > 0.0 {
+                let eff_rho_vol = rho_air * b.shape.volume().max(0.0) + fluid_density * vsub;
+                force += flow_gradient * (0.5 * eff_rho_vol);
             }
             // 旋转参考系：科里奥利力 + 离心力
             if frame_omega.len_sq() > 0.0 && b.mass > 0.0 {

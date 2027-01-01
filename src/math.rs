@@ -360,4 +360,26 @@ impl Quat {
         }
         .normalize()
     }
+
+    /// 二阶中点法积分 `dq/dt = ½ ω ⊗ q`，用于陀螺进动与高精度旋转。
+    #[inline]
+    pub fn integrate_midpoint(self, w: Vec3, dt: f32) -> Quat {
+        let omega = Quat::new(0.0, w.x, w.y, w.z);
+        let d1 = omega.mul(self);
+        let half = 0.25 * dt;
+        let q_mid = Quat {
+            w: self.w + half * d1.w,
+            x: self.x + half * d1.x,
+            y: self.y + half * d1.y,
+            z: self.z + half * d1.z,
+        };
+        let d2 = omega.mul(q_mid);
+        Quat {
+            w: self.w + 0.5 * dt * d2.w,
+            x: self.x + 0.5 * dt * d2.x,
+            y: self.y + 0.5 * dt * d2.y,
+            z: self.z + 0.5 * dt * d2.z,
+        }
+        .normalize()
+    }
 }

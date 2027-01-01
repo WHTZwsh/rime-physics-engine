@@ -9,8 +9,8 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 7
-#define RIME_VERSION_PATCH 1
+#define RIME_VERSION_MINOR 8
+#define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
     RIME_DYNAMIC = 0,
@@ -226,6 +226,35 @@ uint32_t rime_world_add_spring_joint(RimeWorld* world, uint32_t a, uint32_t b,
 uint32_t rime_world_remove_spring_joint(RimeWorld* world, uint32_t handle);
 uint32_t rime_world_spring_count(RimeWorld* world);
 uint32_t rime_world_get_spring_info(RimeWorld* world, uint32_t index, RimeSpringInfo* out);
+
+/* 0.8.0: 移动实体动作优化与 5 个新增物理定律 */
+void rime_world_set_motion_optimization_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_motion_optimization_enabled(RimeWorld* world);
+void rime_world_set_max_speed(RimeWorld* world, float speed);
+float rime_world_get_max_speed(RimeWorld* world);
+void rime_world_set_gyroscopic_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_gyroscopic_enabled(RimeWorld* world);
+void rime_world_set_bernoulli_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_bernoulli_enabled(RimeWorld* world);
+void rime_world_set_flow_gradient(RimeWorld* world, float x, float y, float z);
+void rime_world_get_flow_gradient(RimeWorld* world, float* out3);
+void rime_world_set_gas_temperature(RimeWorld* world, float kelvin);
+float rime_world_get_gas_temperature(RimeWorld* world);
+void rime_world_set_thermal_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_thermal_enabled(RimeWorld* world);
+void rime_world_set_ambient_temperature(RimeWorld* world, float kelvin);
+float rime_world_get_ambient_temperature(RimeWorld* world);
+void rime_world_set_radiation_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_radiation_enabled(RimeWorld* world);
+void rime_body_set_temperature(RimeWorld* world, uint32_t id, float kelvin);
+float rime_body_get_temperature(RimeWorld* world, uint32_t id);
+void rime_body_set_heat_capacity(RimeWorld* world, uint32_t id, float capacity);
+float rime_body_get_heat_capacity(RimeWorld* world, uint32_t id);
+void rime_body_set_heat_transfer(RimeWorld* world, uint32_t id, float coeff);
+float rime_body_get_heat_transfer(RimeWorld* world, uint32_t id);
+void rime_body_set_emissivity(RimeWorld* world, uint32_t id, float eps);
+float rime_body_get_emissivity(RimeWorld* world, uint32_t id);
+float rime_body_kinetic_energy(RimeWorld* world, uint32_t id);
 
 #ifdef __cplusplus
 }

@@ -628,6 +628,36 @@ RIME_LUA_BODY_FN(set_stribeck_velocity, rime_body_set_stribeck_velocity)
 RIME_LUA_BODY_GET_FN(get_stribeck_velocity, rime_body_get_stribeck_velocity)
 RIME_LUA_BODY_FN(set_magnus_factor, rime_body_set_magnus_factor)
 RIME_LUA_BODY_GET_FN(get_magnus_factor, rime_body_get_magnus_factor)
+
+/* 0.8.0: motion optimization, 5 physical laws and thermal state */
+RIME_LUA_WORLD_BOOL_FN(set_motion_optimization_enabled, rime_world_set_motion_optimization_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_motion_optimization_enabled, rime_world_get_motion_optimization_enabled)
+RIME_LUA_WORLD_FN(set_max_speed, rime_world_set_max_speed)
+RIME_LUA_WORLD_GET_FN(get_max_speed, rime_world_get_max_speed)
+RIME_LUA_WORLD_BOOL_FN(set_gyroscopic_enabled, rime_world_set_gyroscopic_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_gyroscopic_enabled, rime_world_get_gyroscopic_enabled)
+RIME_LUA_WORLD_BOOL_FN(set_bernoulli_enabled, rime_world_set_bernoulli_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_bernoulli_enabled, rime_world_get_bernoulli_enabled)
+RIME_LUA_VEC3_SET(set_flow_gradient, rime_world_set_flow_gradient)
+RIME_LUA_VEC3_GET(get_flow_gradient, rime_world_get_flow_gradient)
+RIME_LUA_WORLD_FN(set_gas_temperature, rime_world_set_gas_temperature)
+RIME_LUA_WORLD_GET_FN(get_gas_temperature, rime_world_get_gas_temperature)
+RIME_LUA_WORLD_BOOL_FN(set_thermal_enabled, rime_world_set_thermal_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_thermal_enabled, rime_world_get_thermal_enabled)
+RIME_LUA_WORLD_FN(set_ambient_temperature, rime_world_set_ambient_temperature)
+RIME_LUA_WORLD_GET_FN(get_ambient_temperature, rime_world_get_ambient_temperature)
+RIME_LUA_WORLD_BOOL_FN(set_radiation_enabled, rime_world_set_radiation_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_radiation_enabled, rime_world_get_radiation_enabled)
+RIME_LUA_BODY_FN(set_temperature, rime_body_set_temperature)
+RIME_LUA_BODY_GET_FN(get_temperature, rime_body_get_temperature)
+RIME_LUA_BODY_FN(set_heat_capacity, rime_body_set_heat_capacity)
+RIME_LUA_BODY_GET_FN(get_heat_capacity, rime_body_get_heat_capacity)
+RIME_LUA_BODY_FN(set_heat_transfer, rime_body_set_heat_transfer)
+RIME_LUA_BODY_GET_FN(get_heat_transfer, rime_body_get_heat_transfer)
+RIME_LUA_BODY_FN(set_emissivity, rime_body_set_emissivity)
+RIME_LUA_BODY_GET_FN(get_emissivity, rime_body_get_emissivity)
+RIME_LUA_BODY_GET_FN(get_kinetic_energy, rime_body_kinetic_energy)
+
 static int l_add_spring_joint(lua_State* L) {
     RimeWorld* w = check_world(L)->w;
     uint32_t h = rime_world_add_spring_joint(w,
@@ -773,6 +803,33 @@ static const luaL_Reg world_methods[] = {
     {"remove_spring_joint", l_remove_spring_joint},
     {"spring_count", l_spring_count},
     {"get_spring_info", l_get_spring_info},
+    {"set_motion_optimization_enabled", l_set_motion_optimization_enabled},
+    {"get_motion_optimization_enabled", l_get_motion_optimization_enabled},
+    {"set_max_speed", l_set_max_speed},
+    {"get_max_speed", l_get_max_speed},
+    {"set_gyroscopic_enabled", l_set_gyroscopic_enabled},
+    {"get_gyroscopic_enabled", l_get_gyroscopic_enabled},
+    {"set_bernoulli_enabled", l_set_bernoulli_enabled},
+    {"get_bernoulli_enabled", l_get_bernoulli_enabled},
+    {"set_flow_gradient", l_set_flow_gradient},
+    {"get_flow_gradient", l_get_flow_gradient},
+    {"set_gas_temperature", l_set_gas_temperature},
+    {"get_gas_temperature", l_get_gas_temperature},
+    {"set_thermal_enabled", l_set_thermal_enabled},
+    {"get_thermal_enabled", l_get_thermal_enabled},
+    {"set_ambient_temperature", l_set_ambient_temperature},
+    {"get_ambient_temperature", l_get_ambient_temperature},
+    {"set_radiation_enabled", l_set_radiation_enabled},
+    {"get_radiation_enabled", l_get_radiation_enabled},
+    {"set_temperature", l_set_temperature},
+    {"get_temperature", l_get_temperature},
+    {"set_heat_capacity", l_set_heat_capacity},
+    {"get_heat_capacity", l_get_heat_capacity},
+    {"set_heat_transfer", l_set_heat_transfer},
+    {"get_heat_transfer", l_get_heat_transfer},
+    {"set_emissivity", l_set_emissivity},
+    {"get_emissivity", l_get_emissivity},
+    {"get_kinetic_energy", l_get_kinetic_energy},
     {NULL, NULL},
 };
 

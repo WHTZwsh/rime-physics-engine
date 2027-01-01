@@ -85,5 +85,41 @@ int main(void) {
          && fabsf(wind[0] - 1.0f) < 1e-5f && sh != 0 && sgot == 1
          && rime_world_remove_spring_joint(w2, sh) == 1 && rime_world_spring_count(w2) == 0;
     rime_world_destroy(w2);
+
+    /* 0.8.0: 移动实体动作优化与 5 个新增物理定律 */
+    RimeWorld* w3 = rime_world_create();
+    rime_world_set_motion_optimization_enabled(w3, 1);
+    rime_world_set_max_speed(w3, 30.0f);
+    rime_world_set_gyroscopic_enabled(w3, 1);
+    rime_world_set_bernoulli_enabled(w3, 1);
+    rime_world_set_flow_gradient(w3, 0.0f, 2.0f, 0.0f);
+    rime_world_set_gas_temperature(w3, 300.0f);
+    rime_world_set_thermal_enabled(w3, 1);
+    rime_world_set_ambient_temperature(w3, 280.0f);
+    rime_world_set_radiation_enabled(w3, 1);
+    uint32_t ob = rime_world_add_sphere(w3, 0.25f, 1000.0f, 0.0f, 10.0f, 0.0f, RIME_DYNAMIC);
+    rime_body_set_velocity(w3, ob, 20.0f, 0.0f, 0.0f);
+    rime_body_set_temperature(w3, ob, 400.0f);
+    rime_body_set_heat_capacity(w3, ob, 10.0f);
+    rime_body_set_heat_transfer(w3, ob, 0.5f);
+    rime_body_set_emissivity(w3, ob, 0.8f);
+    for (int i = 0; i < 60; ++i) rime_world_step(w3, 1.0f / 60.0f);
+    float ov[3], fg[3];
+    rime_body_get_velocity(w3, ob, ov);
+    rime_world_get_flow_gradient(w3, fg);
+    float temp = rime_body_get_temperature(w3, ob);
+    float ke = rime_body_kinetic_energy(w3, ob);
+    printf("optimization: motion=%u speed=%.2f gyro=%u bernoulli=%u gasT=%.1f thermal=%u temp=%.2f ke=%.2f\n",
+           rime_world_get_motion_optimization_enabled(w3), sqrtf(ov[0] * ov[0] + ov[1] * ov[1] + ov[2] * ov[2]),
+           rime_world_get_gyroscopic_enabled(w3), rime_world_get_bernoulli_enabled(w3),
+           rime_world_get_gas_temperature(w3), rime_world_get_thermal_enabled(w3), temp, ke);
+    ok = ok && rime_world_get_motion_optimization_enabled(w3) == 1
+         && rime_world_get_max_speed(w3) == 30.0f && rime_world_get_gyroscopic_enabled(w3) == 1
+         && rime_world_get_bernoulli_enabled(w3) == 1 && fg[1] == 2.0f
+         && rime_world_get_gas_temperature(w3) == 300.0f
+         && rime_world_get_thermal_enabled(w3) == 1 && rime_world_get_radiation_enabled(w3) == 1
+         && fabsf(rime_body_get_temperature(w3, ob) - 400.0f) > 1e-3f && temp < 400.0f && temp > 280.0f
+         && sqrtf(ov[0] * ov[0] + ov[1] * ov[1] + ov[2] * ov[2]) <= 30.001f && ke > 0.0f;
+    rime_world_destroy(w3);
     return (bounces >= 3 && ok) ? 0 : 1;
 }

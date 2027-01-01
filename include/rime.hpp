@@ -153,6 +153,25 @@ public:
     void set_fixed_substeps(uint32_t n) { rime_world_set_fixed_substeps(w_, n); }
     uint32_t fixed_substeps() const { return rime_world_get_fixed_substeps(w_); }
 
+    void set_motion_optimization_enabled(bool e) { rime_world_set_motion_optimization_enabled(w_, e ? 1u : 0u); }
+    bool motion_optimization_enabled() const { return rime_world_get_motion_optimization_enabled(w_) != 0; }
+    void set_max_speed(float v) { rime_world_set_max_speed(w_, v); }
+    float max_speed() const { return rime_world_get_max_speed(w_); }
+    void set_gyroscopic_enabled(bool e) { rime_world_set_gyroscopic_enabled(w_, e ? 1u : 0u); }
+    bool gyroscopic_enabled() const { return rime_world_get_gyroscopic_enabled(w_) != 0; }
+    void set_bernoulli_enabled(bool e) { rime_world_set_bernoulli_enabled(w_, e ? 1u : 0u); }
+    bool bernoulli_enabled() const { return rime_world_get_bernoulli_enabled(w_) != 0; }
+    void set_flow_gradient(const Vec3& v) { rime_world_set_flow_gradient(w_, v.x, v.y, v.z); }
+    Vec3 flow_gradient() const { float v[3]; rime_world_get_flow_gradient(w_, v); return {v[0], v[1], v[2]}; }
+    void set_gas_temperature(float k) { rime_world_set_gas_temperature(w_, k); }
+    float gas_temperature() const { return rime_world_get_gas_temperature(w_); }
+    void set_thermal_enabled(bool e) { rime_world_set_thermal_enabled(w_, e ? 1u : 0u); }
+    bool thermal_enabled() const { return rime_world_get_thermal_enabled(w_) != 0; }
+    void set_ambient_temperature(float k) { rime_world_set_ambient_temperature(w_, k); }
+    float ambient_temperature() const { return rime_world_get_ambient_temperature(w_); }
+    void set_radiation_enabled(bool e) { rime_world_set_radiation_enabled(w_, e ? 1u : 0u); }
+    bool radiation_enabled() const { return rime_world_get_radiation_enabled(w_) != 0; }
+
     bool set_material(uint32_t id, RimeMaterial preset) { return rime_body_set_material(w_, id, static_cast<uint32_t>(preset)) != 0; }
     RimeMaterial material(uint32_t id) const { return static_cast<RimeMaterial>(rime_body_get_material(w_, id)); }
     void set_restitution_threshold(uint32_t id, float v) { rime_body_set_restitution_threshold(w_, id, v); }
@@ -163,6 +182,16 @@ public:
     float stribeck_velocity(uint32_t id) const { return rime_body_get_stribeck_velocity(w_, id); }
     void set_magnus_factor(uint32_t id, float v) { rime_body_set_magnus_factor(w_, id, v); }
     float magnus_factor(uint32_t id) const { return rime_body_get_magnus_factor(w_, id); }
+
+    void set_temperature(uint32_t id, float k) { rime_body_set_temperature(w_, id, k); }
+    float temperature(uint32_t id) const { return rime_body_get_temperature(w_, id); }
+    void set_heat_capacity(uint32_t id, float v) { rime_body_set_heat_capacity(w_, id, v); }
+    float heat_capacity(uint32_t id) const { return rime_body_get_heat_capacity(w_, id); }
+    void set_heat_transfer(uint32_t id, float v) { rime_body_set_heat_transfer(w_, id, v); }
+    float heat_transfer(uint32_t id) const { return rime_body_get_heat_transfer(w_, id); }
+    void set_emissivity(uint32_t id, float v) { rime_body_set_emissivity(w_, id, v); }
+    float emissivity(uint32_t id) const { return rime_body_get_emissivity(w_, id); }
+    float kinetic_energy(uint32_t id) const { return rime_body_kinetic_energy(w_, id); }
 
     uint32_t add_spring_joint(uint32_t a, uint32_t b, const Vec3& local_a, const Vec3& local_b,
                               float length, float stiffness, float damping,

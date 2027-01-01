@@ -327,6 +327,33 @@ def _configure(lib):
     lib.rime_world_spring_count.restype = c_uint32
     lib.rime_world_get_spring_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeSpringInfo)]
     lib.rime_world_get_spring_info.restype = c_uint32
+    # 0.8.0: motion optimization and 5 additional physical laws
+    for name in ("rime_world_set_motion_optimization_enabled", "rime_world_set_gyroscopic_enabled",
+                 "rime_world_set_bernoulli_enabled", "rime_world_set_thermal_enabled",
+                 "rime_world_set_radiation_enabled"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32]
+    for name in ("rime_world_get_motion_optimization_enabled", "rime_world_get_gyroscopic_enabled",
+                 "rime_world_get_bernoulli_enabled", "rime_world_get_thermal_enabled",
+                 "rime_world_get_radiation_enabled"):
+        getattr(lib, name).argtypes = [c_void_p]
+        getattr(lib, name).restype = c_uint32
+    for name in ("rime_world_set_max_speed", "rime_world_set_gas_temperature",
+                 "rime_world_set_ambient_temperature"):
+        getattr(lib, name).argtypes = [c_void_p, c_float]
+    for name in ("rime_world_get_max_speed", "rime_world_get_gas_temperature",
+                 "rime_world_get_ambient_temperature"):
+        getattr(lib, name).argtypes = [c_void_p]
+        getattr(lib, name).restype = c_float
+    lib.rime_world_set_flow_gradient.argtypes = [c_void_p, c_float, c_float, c_float]
+    lib.rime_world_get_flow_gradient.argtypes = [c_void_p, pf]
+    for name in ("rime_body_set_temperature", "rime_body_set_heat_capacity",
+                 "rime_body_set_heat_transfer", "rime_body_set_emissivity"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32, c_float]
+    for name in ("rime_body_get_temperature", "rime_body_get_heat_capacity",
+                 "rime_body_get_heat_transfer", "rime_body_get_emissivity",
+                 "rime_body_kinetic_energy"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32]
+        getattr(lib, name).restype = c_float
     return lib
 
 
@@ -749,3 +776,85 @@ class World:
 
     def springs(self):
         return [self.get_spring_info(i) for i in range(self.spring_count())]
+
+    # 0.8.0: motion optimization and 5 additional physical laws
+    def set_motion_optimization_enabled(self, enabled):
+        self._lib.rime_world_set_motion_optimization_enabled(self._p(), 1 if enabled else 0)
+
+    def motion_optimization_enabled(self):
+        return bool(self._lib.rime_world_get_motion_optimization_enabled(self._p()))
+
+    def set_max_speed(self, speed):
+        self._lib.rime_world_set_max_speed(self._p(), speed)
+
+    def max_speed(self):
+        return self._lib.rime_world_get_max_speed(self._p())
+
+    def set_gyroscopic_enabled(self, enabled):
+        self._lib.rime_world_set_gyroscopic_enabled(self._p(), 1 if enabled else 0)
+
+    def gyroscopic_enabled(self):
+        return bool(self._lib.rime_world_get_gyroscopic_enabled(self._p()))
+
+    def set_bernoulli_enabled(self, enabled):
+        self._lib.rime_world_set_bernoulli_enabled(self._p(), 1 if enabled else 0)
+
+    def bernoulli_enabled(self):
+        return bool(self._lib.rime_world_get_bernoulli_enabled(self._p()))
+
+    def set_flow_gradient(self, x, y, z):
+        self._lib.rime_world_set_flow_gradient(self._p(), x, y, z)
+
+    def flow_gradient(self):
+        return self._world_vec(self._lib.rime_world_get_flow_gradient)
+
+    def set_gas_temperature(self, kelvin):
+        self._lib.rime_world_set_gas_temperature(self._p(), kelvin)
+
+    def gas_temperature(self):
+        return self._lib.rime_world_get_gas_temperature(self._p())
+
+    def set_thermal_enabled(self, enabled):
+        self._lib.rime_world_set_thermal_enabled(self._p(), 1 if enabled else 0)
+
+    def thermal_enabled(self):
+        return bool(self._lib.rime_world_get_thermal_enabled(self._p()))
+
+    def set_ambient_temperature(self, kelvin):
+        self._lib.rime_world_set_ambient_temperature(self._p(), kelvin)
+
+    def ambient_temperature(self):
+        return self._lib.rime_world_get_ambient_temperature(self._p())
+
+    def set_radiation_enabled(self, enabled):
+        self._lib.rime_world_set_radiation_enabled(self._p(), 1 if enabled else 0)
+
+    def radiation_enabled(self):
+        return bool(self._lib.rime_world_get_radiation_enabled(self._p()))
+
+    def set_temperature(self, body, kelvin):
+        self._lib.rime_body_set_temperature(self._p(), body, kelvin)
+
+    def temperature(self, body):
+        return self._lib.rime_body_get_temperature(self._p(), body)
+
+    def set_heat_capacity(self, body, value):
+        self._lib.rime_body_set_heat_capacity(self._p(), body, value)
+
+    def heat_capacity(self, body):
+        return self._lib.rime_body_get_heat_capacity(self._p(), body)
+
+    def set_heat_transfer(self, body, value):
+        self._lib.rime_body_set_heat_transfer(self._p(), body, value)
+
+    def heat_transfer(self, body):
+        return self._lib.rime_body_get_heat_transfer(self._p(), body)
+
+    def set_emissivity(self, body, value):
+        self._lib.rime_body_set_emissivity(self._p(), body, value)
+
+    def emissivity(self, body):
+        return self._lib.rime_body_get_emissivity(self._p(), body)
+
+    def kinetic_energy(self, body):
+        return self._lib.rime_body_kinetic_energy(self._p(), body)

@@ -2,10 +2,11 @@ use crate::body::{Body, BodyKind};
 use crate::joint::JointInfo;
 use crate::material::MaterialPreset;
 use crate::math::{Quat, Vec3};
+use crate::optimizer;
 use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.7.1\0";
+static VERSION: &[u8] = b"0.8.0\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -974,4 +975,116 @@ pub unsafe extern "C" fn rime_world_get_spring_info(w: *mut World, index: u32, o
         }
         None => 0,
     }
+}
+
+// ---- 0.8.0：移动实体动作优化与 5 个新增物理定律 ----
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_motion_optimization_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_motion_optimization_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_motion_optimization_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.motion_optimization_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_max_speed(w: *mut World, speed: f32) {
+    if let Some(wd) = world(w) { wd.set_max_speed(speed); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_max_speed(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.max_speed)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_gyroscopic_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_gyroscopic_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_gyroscopic_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.gyroscopic_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_bernoulli_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_bernoulli_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_bernoulli_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.bernoulli_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_flow_gradient(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) { wd.set_flow_gradient(x, y, z); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_flow_gradient(w: *mut World, out3: *mut f32) {
+    if let Some(wd) = world(w) { write_vec3(out3, wd.flow_gradient); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_gas_temperature(w: *mut World, kelvin: f32) {
+    if let Some(wd) = world(w) { wd.set_gas_temperature(kelvin); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_gas_temperature(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.gas_temperature)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_thermal_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_thermal_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_thermal_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.thermal_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_ambient_temperature(w: *mut World, kelvin: f32) {
+    if let Some(wd) = world(w) { wd.set_ambient_temperature(kelvin); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_ambient_temperature(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.ambient_temperature)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_radiation_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_radiation_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_radiation_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.radiation_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_temperature(w: *mut World, id: u32, kelvin: f32) {
+    if let Some(b) = body_mut(w, id) {
+        if kelvin.is_finite() && kelvin >= 1.0 { b.temperature = kelvin.min(6000.0); }
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_temperature(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(293.15, |b| b.temperature)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_heat_capacity(w: *mut World, id: u32, capacity: f32) {
+    if let Some(b) = body_mut(w, id) { b.heat_capacity = nonneg(capacity); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_heat_capacity(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.heat_capacity)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_heat_transfer(w: *mut World, id: u32, coeff: f32) {
+    if let Some(b) = body_mut(w, id) { b.heat_transfer = nonneg(coeff); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_heat_transfer(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.heat_transfer)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_emissivity(w: *mut World, id: u32, eps: f32) {
+    if let Some(b) = body_mut(w, id) { b.emissivity = eps.clamp(0.0, 1.0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_emissivity(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.emissivity)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_kinetic_energy(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| optimizer::kinetic_energy(b))
 }

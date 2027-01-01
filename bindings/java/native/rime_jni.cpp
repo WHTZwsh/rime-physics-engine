@@ -510,4 +510,87 @@ JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getSpringInfo(JNIEnv
     return JNI_TRUE;
 }
 
+/* 0.8.0: motion optimization, 5 physical laws and thermal state */
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMotionOptimizationEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_motion_optimization_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isMotionOptimizationEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_motion_optimization_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMaxSpeed(JNIEnv*, jclass, jlong world, jfloat speed) {
+    rime_world_set_max_speed(W(world), speed);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getMaxSpeed(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_max_speed(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setGyroscopicEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_gyroscopic_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isGyroscopicEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_gyroscopic_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setBernoulliEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_bernoulli_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isBernoulliEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_bernoulli_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFlowGradient(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_flow_gradient(W(world), x, y, z);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getFlowGradient(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float v[3]; rime_world_get_flow_gradient(W(world), v); put_floats(env, out, v, 3);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setGasTemperature(JNIEnv*, jclass, jlong world, jfloat kelvin) {
+    rime_world_set_gas_temperature(W(world), kelvin);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getGasTemperature(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_gas_temperature(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setThermalEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_thermal_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isThermalEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_thermal_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAmbientTemperature(JNIEnv*, jclass, jlong world, jfloat kelvin) {
+    rime_world_set_ambient_temperature(W(world), kelvin);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getAmbientTemperature(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_ambient_temperature(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRadiationEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_radiation_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isRadiationEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_radiation_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setTemperature(JNIEnv*, jclass, jlong world, jint id, jfloat kelvin) {
+    rime_body_set_temperature(W(world), static_cast<uint32_t>(id), kelvin);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getTemperature(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_temperature(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setHeatCapacity(JNIEnv*, jclass, jlong world, jint id, jfloat capacity) {
+    rime_body_set_heat_capacity(W(world), static_cast<uint32_t>(id), capacity);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getHeatCapacity(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_heat_capacity(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setHeatTransfer(JNIEnv*, jclass, jlong world, jint id, jfloat coeff) {
+    rime_body_set_heat_transfer(W(world), static_cast<uint32_t>(id), coeff);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getHeatTransfer(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_heat_transfer(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setEmissivity(JNIEnv*, jclass, jlong world, jint id, jfloat eps) {
+    rime_body_set_emissivity(W(world), static_cast<uint32_t>(id), eps);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getEmissivity(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_emissivity(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getKineticEnergy(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_kinetic_energy(W(world), static_cast<uint32_t>(id));
+}
+
 }

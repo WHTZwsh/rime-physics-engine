@@ -62,5 +62,36 @@ int main() {
     bool realism_ok = mat_ok && w2.magnus_enabled() && w2.fixed_substeps() == 4
                       && std::fabs(w2.wind().x - 1.0f) < 1e-5f && sh != 0 && springs.size() == 1
                       && w2.remove_spring_joint(sh) && w2.spring_count() == 0;
-    return base_ok && algo_ok && realism_ok ? 0 : 1;
+    /* 0.8.0: 移动实体动作优化与 5 个新增物理定律 */
+    rime::World w3({0.0f, 0.0f, 0.0f});
+    w3.set_motion_optimization_enabled(true);
+    w3.set_max_speed(30.0f);
+    w3.set_gyroscopic_enabled(true);
+    w3.set_bernoulli_enabled(true);
+    w3.set_flow_gradient({0.0f, 2.0f, 0.0f});
+    w3.set_gas_temperature(300.0f);
+    w3.set_thermal_enabled(true);
+    w3.set_ambient_temperature(280.0f);
+    w3.set_radiation_enabled(true);
+    uint32_t ob = w3.add_sphere(0.25f, 1000.0f, {0.0f, 10.0f, 0.0f});
+    w3.set_velocity(ob, {20.0f, 0.0f, 0.0f});
+    w3.set_temperature(ob, 400.0f);
+    w3.set_heat_capacity(ob, 10.0f);
+    w3.set_heat_transfer(ob, 0.5f);
+    w3.set_emissivity(ob, 0.8f);
+    for (int i = 0; i < 60; ++i) w3.step(1.0f / 60.0f);
+    float temp = w3.temperature(ob);
+    float ke = w3.kinetic_energy(ob);
+    rime::Vec3 ov = w3.velocity(ob);
+    float speed = std::sqrt(ov.x * ov.x + ov.y * ov.y + ov.z * ov.z);
+    printf("optimization: motion=%d speed=%.2f gyro=%d bernoulli=%d gasT=%.1f thermal=%d temp=%.2f ke=%.2f\n",
+           w3.motion_optimization_enabled(), speed, w3.gyroscopic_enabled(),
+           w3.bernoulli_enabled(), w3.gas_temperature(), w3.thermal_enabled(), temp, ke);
+    bool opt_ok = w3.motion_optimization_enabled() && w3.max_speed() == 30.0f
+                  && w3.gyroscopic_enabled() && w3.bernoulli_enabled()
+                  && std::fabs(w3.flow_gradient().y - 2.0f) < 1e-6f
+                  && w3.gas_temperature() == 300.0f && w3.thermal_enabled()
+                  && w3.radiation_enabled() && temp < 400.0f && temp > 280.0f
+                  && speed <= 30.001f && ke > 0.0f;
+    return base_ok && algo_ok && realism_ok && opt_ok ? 0 : 1;
 }

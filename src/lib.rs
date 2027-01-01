@@ -5,8 +5,10 @@ pub mod ffi;
 pub mod joint;
 pub mod math;
 pub mod material;
+pub mod optimizer;
 pub mod shape;
 pub mod spring;
+pub mod thermal;
 pub mod world;
 
 pub use body::{Body, BodyKind};
