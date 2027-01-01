@@ -20,6 +20,7 @@ public final class RimeWorld implements AutoCloseable {
     public static final int MATERIAL_CORK = 12;
 
     private long ptr;
+    private final boolean ownsHandle;
     private final int[] idBuf = new int[2];
     private final float[] dataBuf = new float[9];
     private final float[] jointDataBuf = new float[2];
@@ -27,6 +28,7 @@ public final class RimeWorld implements AutoCloseable {
 
     public RimeWorld() {
         ptr = RimeNative.createWorld();
+        ownsHandle = true;
         if (ptr == 0) {
             throw new IllegalStateException("rime world creation failed");
         }
@@ -35,6 +37,16 @@ public final class RimeWorld implements AutoCloseable {
     public RimeWorld(float gx, float gy, float gz) {
         this();
         setGravity(gx, gy, gz);
+    }
+
+    /** 包装外部（如 Rust 游戏核心）拥有的 World 指针；close 不会销毁底层物理世界。 */
+    public static RimeWorld wrap(long ptr) {
+        return new RimeWorld(ptr, false);
+    }
+
+    private RimeWorld(long ptr, boolean ownsHandle) {
+        this.ptr = ptr;
+        this.ownsHandle = ownsHandle;
     }
 
     public static String version() {
@@ -464,7 +476,7 @@ public final class RimeWorld implements AutoCloseable {
     @Override
     public void close() {
         if (ptr != 0) {
-            RimeNative.destroyWorld(ptr);
+            if (ownsHandle) RimeNative.destroyWorld(ptr);
             ptr = 0;
         }
     }

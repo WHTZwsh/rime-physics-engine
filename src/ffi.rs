@@ -5,7 +5,7 @@ use crate::math::{Quat, Vec3};
 use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.7.0\0";
+static VERSION: &[u8] = b"0.7.1\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

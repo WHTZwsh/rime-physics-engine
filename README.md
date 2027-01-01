@@ -2,7 +2,7 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.7.0`
+- 版本：`0.7.1`
 - 许可证：MIT
 - 核心动态库体积：约 **400 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.16 MB**
 - Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；53 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理测试全部通过
@@ -364,7 +364,7 @@ public class Demo {
 }
 ```
 
-`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / isSleepEnabled / setWarmStartEnabled / isWarmStartEnabled / setNewtonianGravityEnabled / isNewtonianGravityEnabled / setElectromagneticEnabled / isElectromagneticEnabled / setMagneticField / getMagneticField / setFluid / getFluidDensity / getFluidLevel / setAirDensity / getAirDensity / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setStaticFriction / getStaticFriction / setRollingFriction / getRollingFriction / setCcdEnabled / getCcdEnabled / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / setCharge / getCharge / setDrag / getDragCoefficient / getDragArea / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / addDistanceJoint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / removeDistanceJoint / jointCount / getJointInfo(i) / eventCount / getEvent(i) / contactCount / getContact(i) / close`；0.7.0 新增 `setWind / getWind / setAirViscosity / getAirViscosity / setMagnusEnabled / isMagnusEnabled / setMagnusCoefficient / getMagnusCoefficient / setAtmosphereEnabled / isAtmosphereEnabled / setFluidViscosity / getFluidViscosity / setFluidFlow / getFluidFlow / setAddedMassEnabled / isAddedMassEnabled / setFrameOmega / getFrameOmega / setFrameOrigin / getFrameOrigin / setFixedSubsteps / getFixedSubsteps / setMaterial / getMaterial / setRestitutionThreshold / getRestitutionThreshold / setRestitutionDecay / getRestitutionDecay / setStribeckVelocity / getStribeckVelocity / setMagnusFactor / getMagnusFactor / addSpringJoint / removeSpringJoint / springCount / getSpringInfo(i)`。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`，以及 `MATERIAL_CUSTOM = 0`、`MATERIAL_STEEL = 1` … `MATERIAL_CORK = 12`。
+`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / isSleepEnabled / setWarmStartEnabled / isWarmStartEnabled / setNewtonianGravityEnabled / isNewtonianGravityEnabled / setElectromagneticEnabled / isElectromagneticEnabled / setMagneticField / getMagneticField / setFluid / getFluidDensity / getFluidLevel / setAirDensity / getAirDensity / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setStaticFriction / getStaticFriction / setRollingFriction / getRollingFriction / setCcdEnabled / getCcdEnabled / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / setCharge / getCharge / setDrag / getDragCoefficient / getDragArea / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / addDistanceJoint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / removeDistanceJoint / jointCount / getJointInfo(i) / eventCount / getEvent(i) / contactCount / getContact(i) / close`；0.7.0 新增 `setWind / getWind / setAirViscosity / getAirViscosity / setMagnusEnabled / isMagnusEnabled / setMagnusCoefficient / getMagnusCoefficient / setAtmosphereEnabled / isAtmosphereEnabled / setFluidViscosity / getFluidViscosity / setFluidFlow / getFluidFlow / setAddedMassEnabled / isAddedMassEnabled / setFrameOmega / getFrameOmega / setFrameOrigin / getFrameOrigin / setFixedSubsteps / getFixedSubsteps / setMaterial / getMaterial / setRestitutionThreshold / getRestitutionThreshold / setRestitutionDecay / getRestitutionDecay / setStribeckVelocity / getStribeckVelocity / setMagnusFactor / getMagnusFactor / addSpringJoint / removeSpringJoint / springCount / getSpringInfo(i)`。静态工厂 `RimeWorld.wrap(long ptr)` 可包装外部拥有的 `World` 指针（`close()` 不销毁底层世界）；直接 `new RimeWorld()` 创建的世界由 Java 自身持有并在 `close()` 时释放。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`，以及 `MATERIAL_CUSTOM = 0`、`MATERIAL_STEEL = 1` … `MATERIAL_CORK = 12`。
 
 运行桌面 JNI 示例：
 
@@ -460,7 +460,7 @@ typedef struct RimeSpringInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.7.0"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
+| `rime_version()` | `"0.7.1"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -567,6 +567,11 @@ typedef struct RimeSpringInfo {
 ---
 
 ## 9.1 更新记录
+
+### 0.7.1
+
+- 修复 Java/JNI 绑定：`RimeWorld.wrap(long)` 在 0.7.0 重构时遗漏，导致外部（如 Rust 游戏核心）持有的 `World` 指针无法安全包装；恢复 `wrap(long)` 并引入 `ownsHandle` 所有权标记，`close()` 仅销毁由 Java 自己创建的底层世界，避免双重释放。
+- 同步 C ABI 版本宏与 Rust / Python / Lua / Java 示例版本输出至 `0.7.1`；物理核心与 0.7.0 完全一致，二进制行为不变。
 
 ### 0.7.0
 

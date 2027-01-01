@@ -10,7 +10,7 @@ extern "C" {
 
 #define RIME_VERSION_MAJOR 0
 #define RIME_VERSION_MINOR 7
-#define RIME_VERSION_PATCH 0
+#define RIME_VERSION_PATCH 1
 
 typedef enum RimeBodyKind {
     RIME_DYNAMIC = 0,
