@@ -45,5 +45,22 @@ int main() {
     bool algo_ok = fp.x < -0.15f && fv.x < 0.0f && w2.ccd_enabled(fast)
                    && jh != 0 && joints.size() == 1 && std::fabs(joints[0].distance - 2.0f) < 0.05f
                    && w2.remove_distance_joint(jh) && w2.joint_count() == 0;
-    return base_ok && algo_ok ? 0 : 1;
+    /* 0.7.0: 真实物理场、材料库与弹簧关节 */
+    w2.set_wind({1.0f, 0.0f, 0.0f});
+    w2.set_magnus_enabled(true);
+    w2.set_fixed_substeps(4);
+    uint32_t rball = w2.add_sphere(0.034f, 362.0f, {0.0f, 2.0f, 0.0f});
+    uint32_t ranch = w2.add_sphere(0.05f, 1000.0f, {-1.0f, 2.0f, 0.0f}, RIME_STATIC);
+    bool mat_ok = w2.set_material(rball, RIME_MATERIAL_TENNIS_BALL)
+                  && w2.material(rball) == RIME_MATERIAL_TENNIS_BALL;
+    uint32_t sh = w2.add_spring_joint(ranch, rball, {0, 0, 0}, {0, 0, 0}, 0.5f, 20.0f, 0.4f);
+    for (int i = 0; i < 30; ++i) w2.step(1.0f / 120.0f);
+    auto springs = w2.springs();
+    printf("realism: wind=%.1f magnus=%d substeps=%u material=%u spring=%u count=%zu force=%.2f\n",
+           w2.wind().x, w2.magnus_enabled(), w2.fixed_substeps(), w2.material(rball),
+           sh, springs.size(), springs.empty() ? 0.0f : springs[0].force);
+    bool realism_ok = mat_ok && w2.magnus_enabled() && w2.fixed_substeps() == 4
+                      && std::fabs(w2.wind().x - 1.0f) < 1e-5f && sh != 0 && springs.size() == 1
+                      && w2.remove_spring_joint(sh) && w2.spring_count() == 0;
+    return base_ok && algo_ok && realism_ok ? 0 : 1;
 }

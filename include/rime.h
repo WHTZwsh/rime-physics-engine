@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 6
+#define RIME_VERSION_MINOR 7
 #define RIME_VERSION_PATCH 0
 
 typedef enum RimeBodyKind {
@@ -17,6 +17,23 @@ typedef enum RimeBodyKind {
     RIME_STATIC = 1,
     RIME_KINEMATIC = 2
 } RimeBodyKind;
+
+/* 0.7.0: 真实材料预设 */
+typedef enum RimeMaterial {
+    RIME_MATERIAL_CUSTOM = 0,
+    RIME_MATERIAL_STEEL = 1,
+    RIME_MATERIAL_ALUMINUM = 2,
+    RIME_MATERIAL_RUBBER = 3,
+    RIME_MATERIAL_WOOD = 4,
+    RIME_MATERIAL_GLASS = 5,
+    RIME_MATERIAL_ICE = 6,
+    RIME_MATERIAL_CONCRETE = 7,
+    RIME_MATERIAL_PLASTIC = 8,
+    RIME_MATERIAL_LEATHER = 9,
+    RIME_MATERIAL_TENNIS_BALL = 10,
+    RIME_MATERIAL_BOWLING_BALL = 11,
+    RIME_MATERIAL_CORK = 12
+} RimeMaterial;
 
 typedef struct RimeWorld RimeWorld;
 
@@ -159,6 +176,56 @@ void rime_body_get_aabb(RimeWorld* world, uint32_t id, float* out6);
 uint32_t rime_world_raycast(RimeWorld* world, float ox, float oy, float oz,
     float dx, float dy, float dz, float max_t, RimeRayHit* out);
 uint32_t rime_world_point_query(RimeWorld* world, float x, float y, float z, RimePointHit* out);
+
+/* 0.7.0: 真实物理场、空气动力学、流体粘滞、旋转参考系、材料库与弹簧关节 */
+typedef struct RimeSpringInfo {
+    uint32_t body_a;
+    uint32_t body_b;
+    float length;
+    float distance;
+    float force;
+} RimeSpringInfo;
+
+void rime_world_set_wind(RimeWorld* world, float x, float y, float z);
+void rime_world_get_wind(RimeWorld* world, float* out3);
+void rime_world_set_air_viscosity(RimeWorld* world, float viscosity);
+float rime_world_get_air_viscosity(RimeWorld* world);
+void rime_world_set_magnus_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_magnus_enabled(RimeWorld* world);
+void rime_world_set_magnus_coefficient(RimeWorld* world, float coefficient);
+float rime_world_get_magnus_coefficient(RimeWorld* world);
+void rime_world_set_atmosphere_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_atmosphere_enabled(RimeWorld* world);
+void rime_world_set_fluid_viscosity(RimeWorld* world, float viscosity);
+float rime_world_get_fluid_viscosity(RimeWorld* world);
+void rime_world_set_fluid_flow(RimeWorld* world, float x, float y, float z);
+void rime_world_get_fluid_flow(RimeWorld* world, float* out3);
+void rime_world_set_added_mass_enabled(RimeWorld* world, uint32_t enabled);
+uint32_t rime_world_get_added_mass_enabled(RimeWorld* world);
+void rime_world_set_frame_omega(RimeWorld* world, float x, float y, float z);
+void rime_world_get_frame_omega(RimeWorld* world, float* out3);
+void rime_world_set_frame_origin(RimeWorld* world, float x, float y, float z);
+void rime_world_get_frame_origin(RimeWorld* world, float* out3);
+void rime_world_set_fixed_substeps(RimeWorld* world, uint32_t substeps);
+uint32_t rime_world_get_fixed_substeps(RimeWorld* world);
+
+uint32_t rime_body_set_material(RimeWorld* world, uint32_t id, uint32_t preset);
+uint32_t rime_body_get_material(RimeWorld* world, uint32_t id);
+void rime_body_set_restitution_threshold(RimeWorld* world, uint32_t id, float threshold);
+float rime_body_get_restitution_threshold(RimeWorld* world, uint32_t id);
+void rime_body_set_restitution_decay(RimeWorld* world, uint32_t id, float decay);
+float rime_body_get_restitution_decay(RimeWorld* world, uint32_t id);
+void rime_body_set_stribeck_velocity(RimeWorld* world, uint32_t id, float velocity);
+float rime_body_get_stribeck_velocity(RimeWorld* world, uint32_t id);
+void rime_body_set_magnus_factor(RimeWorld* world, uint32_t id, float factor);
+float rime_body_get_magnus_factor(RimeWorld* world, uint32_t id);
+
+uint32_t rime_world_add_spring_joint(RimeWorld* world, uint32_t a, uint32_t b,
+    float lax, float lay, float laz, float lbx, float lby, float lbz,
+    float length, float stiffness, float damping, float hardening, float break_distance);
+uint32_t rime_world_remove_spring_joint(RimeWorld* world, uint32_t handle);
+uint32_t rime_world_spring_count(RimeWorld* world);
+uint32_t rime_world_get_spring_info(RimeWorld* world, uint32_t index, RimeSpringInfo* out);
 
 #ifdef __cplusplus
 }

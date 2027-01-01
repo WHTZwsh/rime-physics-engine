@@ -565,6 +565,103 @@ static int l_get_joint_info(lua_State* L) {
     return 1;
 }
 
+/* 0.7.0: 真实物理场、材料库与弹簧关节 */
+#define RIME_LUA_WORLD_FN(name, cfn) \
+    static int l_##name(lua_State* L) { cfn(check_world(L)->w, (float)luaL_checknumber(L, 2)); return 0; }
+#define RIME_LUA_WORLD_GET_FN(name, cfn) \
+    static int l_##name(lua_State* L) { lua_pushnumber(L, cfn(check_world(L)->w)); return 1; }
+#define RIME_LUA_WORLD_BOOL_FN(name, cfn) \
+    static int l_##name(lua_State* L) { cfn(check_world(L)->w, lua_toboolean(L, 2) ? 1u : 0u); return 0; }
+#define RIME_LUA_WORLD_BOOL_GET_FN(name, cfn) \
+    static int l_##name(lua_State* L) { lua_pushboolean(L, cfn(check_world(L)->w) != 0); return 1; }
+#define RIME_LUA_BODY_FN(name, cfn) \
+    static int l_##name(lua_State* L) { cfn(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), (float)luaL_checknumber(L, 3)); return 0; }
+#define RIME_LUA_BODY_GET_FN(name, cfn) \
+    static int l_##name(lua_State* L) { lua_pushnumber(L, cfn(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2))); return 1; }
+#define RIME_LUA_VEC3_SET(name, cfn) \
+    static int l_##name(lua_State* L) { cfn(check_world(L)->w, (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4)); return 0; }
+#define RIME_LUA_VEC3_GET(name, cfn) \
+    static int l_##name(lua_State* L) { float v[3]; cfn(check_world(L)->w, v); lua_pushnumber(L, v[0]); lua_pushnumber(L, v[1]); lua_pushnumber(L, v[2]); return 3; }
+
+RIME_LUA_VEC3_SET(set_wind, rime_world_set_wind)
+RIME_LUA_VEC3_GET(get_wind, rime_world_get_wind)
+RIME_LUA_WORLD_FN(set_air_viscosity, rime_world_set_air_viscosity)
+RIME_LUA_WORLD_GET_FN(get_air_viscosity, rime_world_get_air_viscosity)
+RIME_LUA_WORLD_BOOL_FN(set_magnus_enabled, rime_world_set_magnus_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_magnus_enabled, rime_world_get_magnus_enabled)
+RIME_LUA_WORLD_FN(set_magnus_coefficient, rime_world_set_magnus_coefficient)
+RIME_LUA_WORLD_GET_FN(get_magnus_coefficient, rime_world_get_magnus_coefficient)
+RIME_LUA_WORLD_BOOL_FN(set_atmosphere_enabled, rime_world_set_atmosphere_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_atmosphere_enabled, rime_world_get_atmosphere_enabled)
+RIME_LUA_WORLD_FN(set_fluid_viscosity, rime_world_set_fluid_viscosity)
+RIME_LUA_WORLD_GET_FN(get_fluid_viscosity, rime_world_get_fluid_viscosity)
+RIME_LUA_VEC3_SET(set_fluid_flow, rime_world_set_fluid_flow)
+RIME_LUA_VEC3_GET(get_fluid_flow, rime_world_get_fluid_flow)
+RIME_LUA_WORLD_BOOL_FN(set_added_mass_enabled, rime_world_set_added_mass_enabled)
+RIME_LUA_WORLD_BOOL_GET_FN(get_added_mass_enabled, rime_world_get_added_mass_enabled)
+RIME_LUA_VEC3_SET(set_frame_omega, rime_world_set_frame_omega)
+RIME_LUA_VEC3_GET(get_frame_omega, rime_world_get_frame_omega)
+RIME_LUA_VEC3_SET(set_frame_origin, rime_world_set_frame_origin)
+RIME_LUA_VEC3_GET(get_frame_origin, rime_world_get_frame_origin)
+static int l_set_fixed_substeps(lua_State* L) {
+    rime_world_set_fixed_substeps(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2));
+    return 0;
+}
+static int l_get_fixed_substeps(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_get_fixed_substeps(check_world(L)->w));
+    return 1;
+}
+static int l_set_material(lua_State* L) {
+    lua_pushboolean(L, rime_body_set_material(check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3)) != 0);
+    return 1;
+}
+static int l_get_material(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_body_get_material(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)));
+    return 1;
+}
+RIME_LUA_BODY_FN(set_restitution_threshold, rime_body_set_restitution_threshold)
+RIME_LUA_BODY_GET_FN(get_restitution_threshold, rime_body_get_restitution_threshold)
+RIME_LUA_BODY_FN(set_restitution_decay, rime_body_set_restitution_decay)
+RIME_LUA_BODY_GET_FN(get_restitution_decay, rime_body_get_restitution_decay)
+RIME_LUA_BODY_FN(set_stribeck_velocity, rime_body_set_stribeck_velocity)
+RIME_LUA_BODY_GET_FN(get_stribeck_velocity, rime_body_get_stribeck_velocity)
+RIME_LUA_BODY_FN(set_magnus_factor, rime_body_set_magnus_factor)
+RIME_LUA_BODY_GET_FN(get_magnus_factor, rime_body_get_magnus_factor)
+static int l_add_spring_joint(lua_State* L) {
+    RimeWorld* w = check_world(L)->w;
+    uint32_t h = rime_world_add_spring_joint(w,
+        (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_optnumber(L, 4, 0.0), (float)luaL_optnumber(L, 5, 0.0), (float)luaL_optnumber(L, 6, 0.0),
+        (float)luaL_optnumber(L, 7, 0.0), (float)luaL_optnumber(L, 8, 0.0), (float)luaL_optnumber(L, 9, 0.0),
+        (float)luaL_checknumber(L, 10), (float)luaL_checknumber(L, 11), (float)luaL_checknumber(L, 12),
+        (float)luaL_optnumber(L, 13, 0.0), (float)luaL_optnumber(L, 14, 0.0));
+    lua_pushinteger(L, (lua_Integer)h);
+    return 1;
+}
+static int l_remove_spring_joint(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_spring_joint(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+static int l_spring_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_spring_count(check_world(L)->w));
+    return 1;
+}
+static int l_get_spring_info(lua_State* L) {
+    RimeSpringInfo info;
+    if (!rime_world_get_spring_info(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), &info)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 5);
+    lua_pushinteger(L, (lua_Integer)info.body_a); lua_setfield(L, -2, "a");
+    lua_pushinteger(L, (lua_Integer)info.body_b); lua_setfield(L, -2, "b");
+    lua_pushnumber(L, info.length); lua_setfield(L, -2, "length");
+    lua_pushnumber(L, info.distance); lua_setfield(L, -2, "distance");
+    lua_pushnumber(L, info.force); lua_setfield(L, -2, "force");
+    return 1;
+}
+
 static const luaL_Reg world_methods[] = {
     {"set_gravity", l_set_gravity},
     {"get_gravity", l_get_gravity},
@@ -640,6 +737,42 @@ static const luaL_Reg world_methods[] = {
     {"remove_distance_joint", l_remove_distance_joint},
     {"joint_count", l_joint_count},
     {"get_joint_info", l_get_joint_info},
+    {"set_wind", l_set_wind},
+    {"get_wind", l_get_wind},
+    {"set_air_viscosity", l_set_air_viscosity},
+    {"get_air_viscosity", l_get_air_viscosity},
+    {"set_magnus_enabled", l_set_magnus_enabled},
+    {"get_magnus_enabled", l_get_magnus_enabled},
+    {"set_magnus_coefficient", l_set_magnus_coefficient},
+    {"get_magnus_coefficient", l_get_magnus_coefficient},
+    {"set_atmosphere_enabled", l_set_atmosphere_enabled},
+    {"get_atmosphere_enabled", l_get_atmosphere_enabled},
+    {"set_fluid_viscosity", l_set_fluid_viscosity},
+    {"get_fluid_viscosity", l_get_fluid_viscosity},
+    {"set_fluid_flow", l_set_fluid_flow},
+    {"get_fluid_flow", l_get_fluid_flow},
+    {"set_added_mass_enabled", l_set_added_mass_enabled},
+    {"get_added_mass_enabled", l_get_added_mass_enabled},
+    {"set_frame_omega", l_set_frame_omega},
+    {"get_frame_omega", l_get_frame_omega},
+    {"set_frame_origin", l_set_frame_origin},
+    {"get_frame_origin", l_get_frame_origin},
+    {"set_fixed_substeps", l_set_fixed_substeps},
+    {"get_fixed_substeps", l_get_fixed_substeps},
+    {"set_material", l_set_material},
+    {"get_material", l_get_material},
+    {"set_restitution_threshold", l_set_restitution_threshold},
+    {"get_restitution_threshold", l_get_restitution_threshold},
+    {"set_restitution_decay", l_set_restitution_decay},
+    {"get_restitution_decay", l_get_restitution_decay},
+    {"set_stribeck_velocity", l_set_stribeck_velocity},
+    {"get_stribeck_velocity", l_get_stribeck_velocity},
+    {"set_magnus_factor", l_set_magnus_factor},
+    {"get_magnus_factor", l_get_magnus_factor},
+    {"add_spring_joint", l_add_spring_joint},
+    {"remove_spring_joint", l_remove_spring_joint},
+    {"spring_count", l_spring_count},
+    {"get_spring_info", l_get_spring_info},
     {NULL, NULL},
 };
 
@@ -657,5 +790,23 @@ int luaopen_rime(lua_State* L) {
     lua_setfield(L, -2, "version");
     lua_pushcfunction(L, l_new_world);
     lua_setfield(L, -2, "new_world");
+    {
+        static const struct { const char* name; int value; } constants[] = {
+            {"DYNAMIC", RIME_DYNAMIC}, {"STATIC", RIME_STATIC}, {"KINEMATIC", RIME_KINEMATIC},
+            {"MATERIAL_CUSTOM", RIME_MATERIAL_CUSTOM}, {"MATERIAL_STEEL", RIME_MATERIAL_STEEL},
+            {"MATERIAL_ALUMINUM", RIME_MATERIAL_ALUMINUM}, {"MATERIAL_RUBBER", RIME_MATERIAL_RUBBER},
+            {"MATERIAL_WOOD", RIME_MATERIAL_WOOD}, {"MATERIAL_GLASS", RIME_MATERIAL_GLASS},
+            {"MATERIAL_ICE", RIME_MATERIAL_ICE}, {"MATERIAL_CONCRETE", RIME_MATERIAL_CONCRETE},
+            {"MATERIAL_PLASTIC", RIME_MATERIAL_PLASTIC}, {"MATERIAL_LEATHER", RIME_MATERIAL_LEATHER},
+            {"MATERIAL_TENNIS_BALL", RIME_MATERIAL_TENNIS_BALL},
+            {"MATERIAL_BOWLING_BALL", RIME_MATERIAL_BOWLING_BALL},
+            {"MATERIAL_CORK", RIME_MATERIAL_CORK},
+        };
+        size_t i;
+        for (i = 0; i < sizeof(constants) / sizeof(constants[0]); ++i) {
+            lua_pushinteger(L, constants[i].value);
+            lua_setfield(L, -2, constants[i].name);
+        }
+    }
     return 1;
 }

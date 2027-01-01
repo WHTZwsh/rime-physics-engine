@@ -1,9 +1,11 @@
 use crate::body::{Body, BodyKind};
 use crate::joint::JointInfo;
+use crate::material::MaterialPreset;
 use crate::math::{Quat, Vec3};
+use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.6.0\0";
+static VERSION: &[u8] = b"0.7.0\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -761,4 +763,215 @@ pub unsafe extern "C" fn rime_world_point_query(w: *mut World, x: f32, y: f32, z
         }
     }
     0
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CSpringInfo {
+    pub body_a: u32,
+    pub body_b: u32,
+    pub length: f32,
+    pub distance: f32,
+    pub force: f32,
+}
+
+#[inline]
+unsafe fn write_vec3(out: *mut f32, v: Vec3) {
+    if !out.is_null() {
+        *out.add(0) = v.x;
+        *out.add(1) = v.y;
+        *out.add(2) = v.z;
+    }
+}
+
+#[inline]
+fn nonneg(v: f32) -> f32 {
+    if v.is_finite() && v >= 0.0 { v } else { 0.0 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_wind(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) { wd.set_wind(Vec3::new(x, y, z)); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_wind(w: *mut World, out3: *mut f32) {
+    if let Some(wd) = world(w) { write_vec3(out3, wd.wind); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_air_viscosity(w: *mut World, viscosity: f32) {
+    if let Some(wd) = world(w) { wd.set_air_viscosity(viscosity); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_air_viscosity(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.air_viscosity)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_magnus_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_magnus_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_magnus_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.magnus_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_magnus_coefficient(w: *mut World, coefficient: f32) {
+    if let Some(wd) = world(w) { wd.set_magnus_coefficient(coefficient); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_magnus_coefficient(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.magnus_coefficient)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_atmosphere_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_atmosphere_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_atmosphere_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.atmosphere_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_fluid_viscosity(w: *mut World, viscosity: f32) {
+    if let Some(wd) = world(w) { wd.set_fluid_viscosity(viscosity); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_fluid_viscosity(w: *mut World) -> f32 {
+    world(w).map_or(0.0, |wd| wd.fluid_viscosity)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_fluid_flow(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) { wd.set_fluid_flow(Vec3::new(x, y, z)); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_fluid_flow(w: *mut World, out3: *mut f32) {
+    if let Some(wd) = world(w) { write_vec3(out3, wd.fluid_flow); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_added_mass_enabled(w: *mut World, enabled: u32) {
+    if let Some(wd) = world(w) { wd.set_added_mass_enabled(enabled != 0); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_added_mass_enabled(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.added_mass_enabled))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_frame_omega(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) { wd.set_frame_omega(Vec3::new(x, y, z)); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_frame_omega(w: *mut World, out3: *mut f32) {
+    if let Some(wd) = world(w) { write_vec3(out3, wd.frame_omega); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_frame_origin(w: *mut World, x: f32, y: f32, z: f32) {
+    if let Some(wd) = world(w) { wd.set_frame_origin(Vec3::new(x, y, z)); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_frame_origin(w: *mut World, out3: *mut f32) {
+    if let Some(wd) = world(w) { write_vec3(out3, wd.frame_origin); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_fixed_substeps(w: *mut World, substeps: u32) {
+    if let Some(wd) = world(w) { wd.set_fixed_substeps(substeps); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_fixed_substeps(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| wd.fixed_substeps)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_material(w: *mut World, id: u32, preset: u32) -> u32 {
+    match world(w) {
+        Some(wd) => u32::from(wd.set_body_material(id, MaterialPreset::from_u32(preset))),
+        None => 0,
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_material(w: *mut World, id: u32) -> u32 {
+    body_mut(w, id).map_or(0, |b| b.material as u32)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_restitution_threshold(w: *mut World, id: u32, threshold: f32) {
+    if let Some(b) = body_mut(w, id) { b.restitution_threshold = nonneg(threshold); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_restitution_threshold(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.restitution_threshold)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_restitution_decay(w: *mut World, id: u32, decay: f32) {
+    if let Some(b) = body_mut(w, id) { b.restitution_decay = nonneg(decay); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_restitution_decay(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.restitution_decay)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_stribeck_velocity(w: *mut World, id: u32, velocity: f32) {
+    if let Some(b) = body_mut(w, id) { b.stribeck_velocity = nonneg(velocity); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_stribeck_velocity(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.stribeck_velocity)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_set_magnus_factor(w: *mut World, id: u32, factor: f32) {
+    if let Some(b) = body_mut(w, id) { b.magnus_factor = nonneg(factor); }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_body_get_magnus_factor(w: *mut World, id: u32) -> f32 {
+    body_mut(w, id).map_or(0.0, |b| b.magnus_factor)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_spring_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+    length: f32,
+    stiffness: f32,
+    damping: f32,
+    hardening: f32,
+    break_distance: f32,
+) -> u32 {
+    match world(w) {
+        Some(wd) => wd.add_spring_joint(
+            a,
+            b,
+            Vec3::new(lax, lay, laz),
+            Vec3::new(lbx, lby, lbz),
+            length,
+            stiffness,
+            damping,
+            hardening,
+            break_distance,
+        ),
+        None => 0,
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_spring_joint(w: *mut World, handle: u32) -> u32 {
+    world(w).map_or(0, |wd| u32::from(wd.remove_spring_joint(handle)))
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_spring_count(w: *mut World) -> u32 {
+    world(w).map_or(0, |wd| wd.spring_count() as u32)
+}
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_spring_info(w: *mut World, index: u32, out: *mut CSpringInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    match world(w).and_then(|wd| wd.spring_info(index as usize)) {
+        Some(SpringInfo { body_a, body_b, length, distance, force }) => {
+            *out = CSpringInfo { body_a, body_b, length, distance, force };
+            1
+        }
+        None => 0,
+    }
 }

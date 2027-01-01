@@ -2,10 +2,11 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.6.0`
+- 版本：`0.7.0`
 - 许可证：MIT
 - 核心动态库体积：约 **400 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.16 MB**
-- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；43 项物理回归 / 新算法 / 物理定律 / 查询与过滤特性测试全部通过
+- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；53 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理测试全部通过
+- 多语言绑定全量同步：Rust API、C ABI（113 个导出函数）、C++ RAII、Python `ctypes`、Java/JNI（含 Android）、Lua 5.4
 
 ---
 
@@ -19,13 +20,14 @@
 | 连续碰撞检测（CCD） | 扫掠球对球体（解析二次方程）与旋转盒体（局部 SDF + 膨胀 AABB slab + 固定次数粗扫/二分）；按首次 TOI 递归切分子步，高速小球不穿透薄壁 |
 | 宽相 | 沿 X 轴的 Sweep-and-Prune（按 AABB 最小 x 排序后扫描，确定性顺序），O(n log n + k) |
 | 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；静 / 动摩擦分离与滚动阻力；恢复系数偏置；分裂冲量（Split Impulse）位置修正；热启动（Warm Starting，按法线 + 接触质心匹配上一子步冲量），可在运行时通过 C ABI / 各语言绑定开关 |
-| 关节 | 距离关节（刚性与柔度 + 阻尼、锚点局部坐标、warm starting、Baumgarte 稳定）；删除刚体自动失效相关关节 |
+| 关节 | 距离关节（刚性与柔度 + 阻尼、锚点局部坐标、warm starting、Baumgarte 稳定）；弹簧-阻尼关节（胡克定律 + 三次非线性硬化 + 粘性阻尼 + 断裂距离）；删除刚体自动失效相关关节 |
 | 休眠 | 速度阈值 + 时间阈值自动休眠，动态 / 运动学刚体接触唤醒；关闭休眠时立即唤醒全部休眠刚体 |
 | 物理定律 | 万有引力（N 体平方反比）、库仑力与洛伦兹力、二次空气阻力、阿基米德浮力；距离关节柔度提供胡克弹性；默认全部关闭，旧场景行为不变 |
+| 真实世界物理（0.7.0） | 12 种真实材料预设；Stribeck 摩擦曲线与塑性冲击恢复阈值；风场、空气粘滞、指数大气密度、Stokes 阻力、马格努斯效应；流体流动 / 粘滞 / 附加质量；旋转参考系科里奥利力与离心力；固定子步；全部默认关闭或为 0，旧场景行为完全不变 |
 | 事件 | 每个子步记录“新接触对”事件（法向 / 切向冲量、接触点、法线）；步末提供接触快照 |
 | 空间查询（0.6.0） | 射线投射（raycast，球解析 + 盒 slab，返回命中体 / 距离 / 点 / 表面外法线）、点查询（有符号距离，外部为正内部为负）；起点位于体内时 t=0、法线朝外 |
 | 传感器与过滤（0.6.0） | 传感器刚体（sensor，只报接触事件不产生碰撞响应）；碰撞过滤（group / mask 双向掩码，默认全通过）；`rime_body_get_aabb` 查询世界空间包围盒 |
-| 材质 | 逐刚体 `friction`、`static_friction`、`rolling_friction`、`ccd_enabled`、`restitution`、`linear/angular damping`、`gravity_scale` |
+| 材质 | 12 种材料预设一键套用；逐刚体 `friction`、`static_friction`、`rolling_friction`、`restitution_threshold`、`restitution_decay`、`stribeck_velocity`、`magnus_factor`、`ccd_enabled`、`restitution`、`linear/angular damping`、`gravity_scale` |
 | 内存 | 槽位池 + 句柄代数（generation）防悬空句柄；稳态运行无堆分配；`memory_usage()` 可查询 |
 | 平台 | Linux / macOS / Windows（Rust 支持的目标）；Android（NDK 交叉编译，已产出 arm64-v8a / x86_64） |
 | 多语言 | C（`rime.h`）、C++（`rime.hpp`，RAII）、Python（`ctypes`）、Java / Android（JNI）、Lua 5.4（C 模块） |
@@ -43,27 +45,29 @@ rime-physics-engine/
 ├── src/
 │   ├── math.rs       Vec3 / Mat3 / Quat
 │   ├── shape.rs      Shape 与体积、转动惯量
+│   ├── material.rs   12 种真实材料预设与几何投影（0.7.0）
 │   ├── body.rs       刚体状态与变换
 │   ├── collide.rs    窄相：球-球 / 球-盒 / 盒-盒 SAT + 裁剪
 │   ├── ccd.rs        连续碰撞检测：扫掠球对球 / 旋转盒
 │   ├── joint.rs      距离关节约束
-│   ├── world.rs      世界、宽相、求解器、休眠、事件
-│   ├── ffi.rs        C ABI 导出
+│   ├── spring.rs     弹簧-阻尼关节（0.7.0）
+│   ├── world.rs      世界、宽相、求解器、休眠、事件、真实物理场
+│   ├── ffi.rs        C ABI 导出（113 个函数）
 │   └── lib.rs
 ├── include/
 │   ├── rime.h        C 头文件（唯一 ABI 契约）
 │   └── rime.hpp      C++ RAII 封装（header-only）
 ├── bindings/
 │   ├── python/rime.py, example_bounce.py
-│   ├── java/src/com/rime/physics/{RimeNative,RimeWorld,RimeContact,RimeJoint}.java
+│   ├── java/src/com/rime/physics/{RimeNative,RimeWorld,RimeContact,RimeJoint,RimeSpringInfo}.java
 │   ├── java/native/rime_jni.cpp
 │   ├── java/test/RimeDemo.java
 │   └── lua/rime_lua.c, example_bounce.lua
 ├── examples/
 │   ├── c/bounce.c, bench.c
 │   └── cpp/demo.cpp
-├── tests/physics.rs
-└── tests/algorithms.rs
+├── tests/physics.rs, algorithms.rs, laws.rs, features.rs, realism.rs
+└── Makefile
 ```
 
 ---
@@ -74,7 +78,7 @@ rime-physics-engine/
 
 ### 3.1 积分器
 
-时间步被自动切分为不超过 `1/120 s` 的子步（`World::max_substeps = 8`，`max_substep_dt = 1/120`）。每个子步依次执行：外力积分 → 宽相 → 窄相 → 约束准备 → 热启动 → 速度求解 → 位置求解 → 事件记录 → 缓存写入 → 位置积分 → 休眠更新。
+时间步被自动切分为不超过 `1/120 s` 的子步（`World::max_substeps = 8`，`max_substep_dt = 1/120`）；0.7.0 起可通过 `fixed_substeps`（默认 0）指定最少子步数，子步数 `n = max(ceil(dt / (1/120)) 钳制到 [1, 8], fixed_substeps, 1)`，用于在高刚度弹簧等刚性场景下稳定积分。每个子步依次执行：外力积分 → 宽相 → 窄相 → 约束准备 → 热启动 → 速度求解 → 位置求解 → 事件记录 → 缓存写入 → 位置积分 → 休眠更新。
 
 - 线速度：`v ← (v + (g · gravity_scale + F / m) Δt) / (1 + Δt · c_linear)`
 - 角速度：`ω ← (ω + I_w⁻¹ τ Δt) / (1 + Δt · c_angular)`，其中世界空间逆惯量 `I_w⁻¹ = R I_local⁻¹ Rᵀ`
@@ -143,6 +147,22 @@ rime-physics-engine/
 - **胡克定律**：距离关节的 `compliance` 柔度（3.7）提供 `F ∝ Δx` 的弹性恢复；`compliance = 0` 为刚性约束。
 - **守恒律**：万有引力 / 库仑力成对施加保证总动量守恒；`tests/laws.rs` 对平方反比、第三定律、洛伦兹力、阻力、浮力（含半浸球冠）逐项断言。
 
+### 3.9 真实世界物理套件（0.7.0）
+
+所有新增参数保持向后兼容：世界开关默认关闭、强度与速度阈值默认 0、刚体 `material = Custom (0)`，既有场景无需修改即可复现 0.6.0 的结果。
+
+- **真实材料库**（`src/material.rs`）：12 种预设 `Steel / Aluminum / Rubber / Wood / Glass / Ice / Concrete / Plastic / Leather / TennisBall / BowlingBall / Cork`。`apply_to_body` 按材料密度与形状体积重算质量与惯量，并按几何投影设置迎风面积 `A`，一次写回密度、摩擦、静摩擦、滚动阻力、恢复系数、塑性阈值、恢复衰减、Stribeck 速度、阻力系数与马格努斯因子。
+- **塑性冲击与速度相关恢复**：低速撞击（`|v_n| ≤ restitution_threshold`）完全不反弹（塑性形变吸能）；超过阈值后按 `e_eff = e / (1 + restitution_decay · (|v_n| − threshold))` 衰减，高速撞击不再像理想弹性球。
+- **Stribeck 摩擦曲线**：切向摩擦上限由 `μ(v_t) = μ_d + (μ_s − μ_d)·exp(−(v_t / v_s)²)` 给出（`v_s = stribeck_velocity`），低速粘滑阻力更大、高速更滑，模拟边界润滑与真实起停。
+- **风场与空气粘滞**：世界风场 `wind` 改变相对气流速度 `v_air = v − wind`；Stokes 线性粘滞阻力 `F = −6πηr·v_air`、自旋粘滞阻尼 `τ = −8πηr³·ω`；开启 `atmosphere_enabled` 后空气密度按指数大气 `ρ(y) = ρ₀·exp(−max(y,0)/8500)` 随高度衰减。
+- **马格努斯效应**：旋转体在气流中受横向升力 `F = C_M · magnus_factor · ρ_air · A · r · (ω × v_air)`，可通过 `magnus_enabled` / `magnus_coefficient` 与逐刚体 `magnus_factor` 控制，用于弧线球、旋转弹丸等真实轨迹。
+- **流体真实化**：`fluid_flow` 引入流体流速，`fluid_viscosity` 引入流体粘滞阻力；可选 `added_mass_enabled` 计入浸没排开流体带来的附加质量 `½·ρ_fluid·V_sub`（默认关闭以保持阿基米德浮力定律向后兼容）。
+- **旋转参考系**：`frame_omega` 与 `frame_origin` 定义匀速旋转参考系，自动施加科里奥利力 `F = −2m·(ω × v)` 与离心力 `F = −m·(ω × (ω × r))`，可模拟地球自转等效应。
+- **弹簧-阻尼关节**（`src/spring.rs`）：`SpringJoint` 按胡克定律 + 三次非线性硬化 + 粘性阻尼施力 `F = k·(d − L) + hardening·(d − L)³ + c·v_n`，超过 `break_distance` 自动断裂；与固定子步配合可稳定仿真高刚度弹簧。
+- **固定子步**：`set_fixed_substeps(n)` 保证每步至少切分为 `n` 个子步，避免刚性关节在单帧大 `dt` 下发散。
+
+`tests/realism.rs` 对马格努斯曲线、风场与自旋阻尼、指数大气、流体流动/粘滞/附加质量、塑性恢复、Stribeck 曲线、弹簧振荡/阻尼/断裂、材料预设、旋转参考系偏转与固定子步稳定性逐项断言（10 项）。
+
 ---
 
 ## 4. 性能与内存（实测）
@@ -157,7 +177,7 @@ rime-physics-engine/
 
 内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.85 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节默认关闭，未启用时仅在原循环上增加一次布尔判断。
 
-回归测试（`cargo test --release`，43 项，约 0.4 s）：
+回归测试（`cargo test --release`，53 项，约 0.4 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -173,6 +193,8 @@ rime-physics-engine/
 - 运行时开关 2 项：关闭休眠立即唤醒已休眠刚体并保持唤醒；通过 `set_warm_start_enabled(false)` 关闭热启动后 8 层盒堆叠坍塌
 - 物理定律 6 项（`tests/laws.rs`）：万有引力平方反比与牛顿第三定律（总动量守恒）、库仑力同斥异吸、洛伦兹力 `q v × B`、二次空气阻力、阿基米德浮力（全浸 / 半浸球体与中性浮力）
 - 查询与过滤 13 项（`tests/features.rs`，0.6.0）：`step()` 后 AABB 立即刷新、删除刚体清空旧接触记录（槽位复用后重新触发 begin-contact）、传感器刚体穿透不阻挡且恰触发一次事件、碰撞过滤穿透与恢复、raycast 命中球 / 旋转盒 / 最大距离 / 未命中 / 体内起点 / 非单位方向、点查询最近体与体内负距离、CCD 薄壁回归、CCD + 关节全程无 NaN、新字段默认值
+- 真实世界物理 10 项（`tests/realism.rs`，0.7.0）：马格努斯效应弧线、风场与空气粘滞、指数大气高度衰减、流体流动/粘滞/附加质量、塑性恢复阈值与高速衰减、Stribeck 低速阻力、弹簧振荡/阻尼/断裂、12 种材料预设、旋转参考系科里奥利偏转、固定子步稳定高刚度弹簧
+- 多语言示例回归（`make test` + `make lua`）：Rust 53 项 + C / C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=0.7.0` 且真实物理字段（风场、马格努斯、固定子步、网球材料、弹簧力）一致
 
 ---
 
@@ -279,7 +301,7 @@ int main() {
 }
 ```
 
-`rime::World` 的方法与 C API 一一对应：`set_gravity / gravity / set_solver / set_sleep_enabled / set_warm_start_enabled / set_newtonian_gravity_enabled / set_electromagnetic_enabled / set_magnetic_field / set_fluid / set_air_density / step / add_sphere / add_box / remove_body / exists / body_count / memory_usage / set_position / position / set_rotation / rotation / set_velocity / velocity / set_angular_velocity / angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse / apply_force / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint / remove_distance_joint / joint_count / joints / events / contacts`。
+`rime::World` 的方法与 C API 一一对应：`set_gravity / gravity / set_solver / set_sleep_enabled / set_warm_start_enabled / set_newtonian_gravity_enabled / set_electromagnetic_enabled / set_magnetic_field / set_fluid / set_air_density / step / add_sphere / add_box / remove_body / exists / body_count / memory_usage / set_position / position / set_rotation / rotation / set_velocity / velocity / set_angular_velocity / angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse / apply_force / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint / remove_distance_joint / joint_count / joints / events / contacts`；0.7.0 新增 `set_wind / wind / set_air_viscosity / air_viscosity / set_magnus_enabled / magnus_enabled / set_magnus_coefficient / magnus_coefficient / set_atmosphere_enabled / atmosphere_enabled / set_fluid_viscosity / fluid_viscosity / set_fluid_flow / fluid_flow / set_added_mass_enabled / added_mass_enabled / set_frame_omega / frame_omega / set_frame_origin / frame_origin / set_fixed_substeps / fixed_substeps / set_material / material / set_restitution_threshold / restitution_threshold / set_restitution_decay / restitution_decay / set_stribeck_velocity / stribeck_velocity / set_magnus_factor / magnus_factor / add_spring_joint / remove_spring_joint / spring_count / springs`。
 
 ### 6.3 Python
 
@@ -304,7 +326,7 @@ print(w.position(ball), w.velocity(ball), w.angular_velocity(ball))
 print(w.contacts(), w.event_count(), w.contact_count(), w.memory_usage())
 ```
 
-`World` API（snake_case）：`set_gravity / gravity / set_solver / set_sleep_enabled / sleep_enabled / set_warm_start_enabled / warm_start_enabled / set_newtonian_gravity_enabled / newtonian_gravity_enabled / set_electromagnetic_enabled / electromagnetic_enabled / set_magnetic_field / magnetic_field / set_fluid / fluid_density / fluid_level / set_air_density / air_density / step / add_sphere(radius, density, x, y, z, kind=...) / add_box(hx, hy, hz, density, x, y, z, quaternion=(w,x,y,z), kind=...) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / events() / contact_count / get_contact(i) / contacts() / position / set_position / rotation / set_rotation / velocity / set_velocity / angular_velocity / set_angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse(id, ix, iy, iz, px, py, pz) / apply_force(...) / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint(a, b, length, local_a=(0,0,0), local_b=(0,0,0), compliance=0, damping=0) / remove_distance_joint / joint_count / get_joint_info(i) / joints()`。事件与接触以 `dict` 返回（`body_a, body_b, normal, point, penetration, normal_impulse, tangent_impulse`），关节信息以 `RimeJointInfo` 结构或 `dict` 返回（`body_a, body_b, length, distance`）。`World` 支持 `with` 上下文管理。
+`World` API（snake_case）：`set_gravity / gravity / set_solver / set_sleep_enabled / sleep_enabled / set_warm_start_enabled / warm_start_enabled / set_newtonian_gravity_enabled / newtonian_gravity_enabled / set_electromagnetic_enabled / electromagnetic_enabled / set_magnetic_field / magnetic_field / set_fluid / fluid_density / fluid_level / set_air_density / air_density / step / add_sphere(radius, density, x, y, z, kind=...) / add_box(hx, hy, hz, density, x, y, z, quaternion=(w,x,y,z), kind=...) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / events() / contact_count / get_contact(i) / contacts() / position / set_position / rotation / set_rotation / velocity / set_velocity / angular_velocity / set_angular_velocity / set_friction / friction / set_static_friction / static_friction / set_rolling_friction / rolling_friction / set_ccd_enabled / ccd_enabled / set_restitution / restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse(id, ix, iy, iz, px, py, pz) / apply_force(...) / set_user_data / user_data / mass / is_sleeping / wake / add_distance_joint(a, b, length, local_a=(0,0,0), local_b=(0,0,0), compliance=0, damping=0) / remove_distance_joint / joint_count / get_joint_info(i) / joints()`；0.7.0 新增 `set_wind / wind / set_air_viscosity / air_viscosity / set_magnus_enabled / magnus_enabled / set_magnus_coefficient / magnus_coefficient / set_atmosphere_enabled / atmosphere_enabled / set_fluid_viscosity / fluid_viscosity / set_fluid_flow / fluid_flow / set_added_mass_enabled / added_mass_enabled / set_frame_omega / frame_omega / set_frame_origin / frame_origin / set_fixed_substeps / fixed_substeps / set_material / material / set_restitution_threshold / restitution_threshold / set_restitution_decay / restitution_decay / set_stribeck_velocity / stribeck_velocity / set_magnus_factor / magnus_factor / add_spring_joint / remove_spring_joint / spring_count / get_spring_info(i) / springs()`，以及 `RIME_MATERIAL_*` 常量与 `RimeSpringInfo` 结构。事件与接触以 `dict` 返回（`body_a, body_b, normal, point, penetration, normal_impulse, tangent_impulse`），关节信息以 `RimeJointInfo` 结构或 `dict` 返回（`body_a, body_b, length, distance`）。`World` 支持 `with` 上下文管理。
 
 ### 6.4 Java / JVM（JNI）
 
@@ -313,6 +335,7 @@ print(w.contacts(), w.event_count(), w.contact_count(), w.memory_usage())
 - `RimeWorld`：唯一公开入口，实现 `AutoCloseable`
 - `RimeContact`：事件与接触的统一数据类（字段 `bodyA, bodyB, nx, ny, nz, px, py, pz, penetration, normalImpulse, tangentImpulse`；事件对象的 `penetration = 0`）
 - `RimeJoint`：关节快照数据类（字段 `bodyA, bodyB, length, distance`）
+- `RimeSpringInfo`（0.7.0）：弹簧关节快照数据类（字段 `bodyA, bodyB, length, distance, force`）
 - `RimeNative`：`package-private` 的 JNI 声明
 
 ```java
@@ -341,7 +364,7 @@ public class Demo {
 }
 ```
 
-`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / isSleepEnabled / setWarmStartEnabled / isWarmStartEnabled / setNewtonianGravityEnabled / isNewtonianGravityEnabled / setElectromagneticEnabled / isElectromagneticEnabled / setMagneticField / getMagneticField / setFluid / getFluidDensity / getFluidLevel / setAirDensity / getAirDensity / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setStaticFriction / getStaticFriction / setRollingFriction / getRollingFriction / setCcdEnabled / getCcdEnabled / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / setCharge / getCharge / setDrag / getDragCoefficient / getDragArea / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / addDistanceJoint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / removeDistanceJoint / jointCount / getJointInfo(i) / eventCount / getEvent(i) / contactCount / getContact(i) / close`。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`。
+`RimeWorld` 方法：`version()`（静态）、`setGravity / getGravity / setSolver / setSleepEnabled / isSleepEnabled / setWarmStartEnabled / isWarmStartEnabled / setNewtonianGravityEnabled / isNewtonianGravityEnabled / setElectromagneticEnabled / isElectromagneticEnabled / setMagneticField / getMagneticField / setFluid / getFluidDensity / getFluidLevel / setAirDensity / getAirDensity / step / addSphere(r, density, x, y, z[, kind]) / addBox(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz], kind) / removeBody / exists / bodyCount / memoryUsage / setPosition / getPosition / setRotation / getRotation / setVelocity / getVelocity / setAngularVelocity / getAngularVelocity / setFriction / getFriction / setStaticFriction / getStaticFriction / setRollingFriction / getRollingFriction / setCcdEnabled / getCcdEnabled / setRestitution / getRestitution / setLinearDamping / setAngularDamping / setGravityScale / setCharge / getCharge / setDrag / getDragCoefficient / getDragArea / applyImpulse / applyForce / setUserData / getUserData / getMass / isSleeping / wake / addDistanceJoint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / removeDistanceJoint / jointCount / getJointInfo(i) / eventCount / getEvent(i) / contactCount / getContact(i) / close`；0.7.0 新增 `setWind / getWind / setAirViscosity / getAirViscosity / setMagnusEnabled / isMagnusEnabled / setMagnusCoefficient / getMagnusCoefficient / setAtmosphereEnabled / isAtmosphereEnabled / setFluidViscosity / getFluidViscosity / setFluidFlow / getFluidFlow / setAddedMassEnabled / isAddedMassEnabled / setFrameOmega / getFrameOmega / setFrameOrigin / getFrameOrigin / setFixedSubsteps / getFixedSubsteps / setMaterial / getMaterial / setRestitutionThreshold / getRestitutionThreshold / setRestitutionDecay / getRestitutionDecay / setStribeckVelocity / getStribeckVelocity / setMagnusFactor / getMagnusFactor / addSpringJoint / removeSpringJoint / springCount / getSpringInfo(i)`。常量：`DYNAMIC = 0`、`STATIC = 1`、`KINEMATIC = 2`，以及 `MATERIAL_CUSTOM = 0`、`MATERIAL_STEEL = 1` … `MATERIAL_CORK = 12`。
 
 运行桌面 JNI 示例：
 
@@ -386,7 +409,7 @@ print(rime.version(), x, y, z, w:memory_usage())
 make lua LUA_INC=/usr/include/lua5.4 LUA_BIN=lua
 ```
 
-`world` 方法：`set_gravity / get_gravity / set_solver / set_sleep_enabled / get_sleep_enabled / set_warm_start_enabled / get_warm_start_enabled / set_newtonian_gravity_enabled / get_newtonian_gravity_enabled / set_electromagnetic_enabled / get_electromagnetic_enabled / set_magnetic_field / get_magnetic_field / set_fluid / get_fluid_density / get_fluid_level / set_air_density / get_air_density / step / add_sphere(r, density, x, y, z[, kind]) / add_box(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz[, kind]]) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / contact_count / get_contact(i) / set_position / get_position / set_rotation / get_rotation / set_velocity / get_velocity / set_angular_velocity / get_angular_velocity / set_friction / get_friction / set_static_friction / get_static_friction / set_rolling_friction / get_rolling_friction / set_ccd_enabled / get_ccd_enabled / set_restitution / get_restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse / apply_force / set_user_data / get_user_data / get_mass / is_sleeping / wake / add_distance_joint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / remove_distance_joint / joint_count / get_joint_info(i)`。模块函数：`rime.version()`、`rime.new_world()`。事件 / 接触以表返回：`{a, b, nx, ny, nz, px, py, pz, penetration, normal_impulse, tangent_impulse}`；关节信息以表返回：`{a, b, length, distance}`。
+`world` 方法：`set_gravity / get_gravity / set_solver / set_sleep_enabled / get_sleep_enabled / set_warm_start_enabled / get_warm_start_enabled / set_newtonian_gravity_enabled / get_newtonian_gravity_enabled / set_electromagnetic_enabled / get_electromagnetic_enabled / set_magnetic_field / get_magnetic_field / set_fluid / get_fluid_density / get_fluid_level / set_air_density / get_air_density / step / add_sphere(r, density, x, y, z[, kind]) / add_box(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz[, kind]]) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / contact_count / get_contact(i) / set_position / get_position / set_rotation / get_rotation / set_velocity / get_velocity / set_angular_velocity / get_angular_velocity / set_friction / get_friction / set_static_friction / get_static_friction / set_rolling_friction / get_rolling_friction / set_ccd_enabled / get_ccd_enabled / set_restitution / get_restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse / apply_force / set_user_data / get_user_data / get_mass / is_sleeping / wake / add_distance_joint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / remove_distance_joint / joint_count / get_joint_info(i)`；0.7.0 新增 `set_wind / get_wind / set_air_viscosity / get_air_viscosity / set_magnus_enabled / get_magnus_enabled / set_magnus_coefficient / get_magnus_coefficient / set_atmosphere_enabled / get_atmosphere_enabled / set_fluid_viscosity / get_fluid_viscosity / set_fluid_flow / get_fluid_flow / set_added_mass_enabled / get_added_mass_enabled / set_frame_omega / get_frame_omega / set_frame_origin / get_frame_origin / set_fixed_substeps / get_fixed_substeps / set_material / get_material / set_restitution_threshold / get_restitution_threshold / set_restitution_decay / get_restitution_decay / set_stribeck_velocity / get_stribeck_velocity / set_magnus_factor / get_magnus_factor / add_spring_joint / remove_spring_joint / spring_count / get_spring_info(i)`。模块函数：`rime.version()`、`rime.new_world()`，以及 `DYNAMIC / STATIC / KINEMATIC`、`MATERIAL_CUSTOM` … `MATERIAL_CORK` 常量。事件 / 接触以表返回：`{a, b, nx, ny, nz, px, py, pz, penetration, normal_impulse, tangent_impulse}`；关节信息以表返回：`{a, b, length, distance}`；弹簧信息以表返回：`{a, b, length, distance, force}`。
 
 ---
 
@@ -413,6 +436,22 @@ typedef struct RimeJointInfo {
     float length;              // 关节目标距离 (m)
     float distance;            // 当前锚点距离 (m)
 } RimeJointInfo;
+
+/* 0.7.0: 真实材料预设 */
+typedef enum RimeMaterial {
+    RIME_MATERIAL_CUSTOM = 0, RIME_MATERIAL_STEEL = 1, RIME_MATERIAL_ALUMINUM = 2,
+    RIME_MATERIAL_RUBBER = 3, RIME_MATERIAL_WOOD = 4, RIME_MATERIAL_GLASS = 5,
+    RIME_MATERIAL_ICE = 6, RIME_MATERIAL_CONCRETE = 7, RIME_MATERIAL_PLASTIC = 8,
+    RIME_MATERIAL_LEATHER = 9, RIME_MATERIAL_TENNIS_BALL = 10,
+    RIME_MATERIAL_BOWLING_BALL = 11, RIME_MATERIAL_CORK = 12
+} RimeMaterial;
+
+typedef struct RimeSpringInfo {
+    uint32_t body_a, body_b;
+    float length;              // 弹簧原长 (m)
+    float distance;            // 当前锚点距离 (m)
+    float force;               // 当前弹簧力 (N)
+} RimeSpringInfo;
 ```
 
 `RimeWorld` 为不透明句柄。刚体句柄 `uint32_t` 高 16 位为代数、低 16 位为槽位号 + 1；`0` 与已销毁句柄均无效，同一世界最多 65534 个刚体。
@@ -421,7 +460,7 @@ typedef struct RimeJointInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.6.0"` 静态字符串 |
+| `rime_version()` | `"0.7.0"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -445,6 +484,17 @@ typedef struct RimeJointInfo {
 | `rime_world_add_distance_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, length, compliance, damping)` | 创建距离关节，返回句柄（失败为 0） |
 | `rime_world_remove_distance_joint(w, handle)` | 移除关节，1 成功 / 0 失败 |
 | `rime_world_joint_count(w)` / `rime_world_get_joint_info(w, i, out)` | 存活关节数 / 关节快照（句柄编码同刚体） |
+| `rime_world_set_wind(w, x, y, z)` / `rime_world_get_wind(w, out3)` | 世界风场 (m/s)，默认 0 |
+| `rime_world_set_air_viscosity(w, viscosity)` / `rime_world_get_air_viscosity(w)` | 空气动力粘滞系数 η (Pa·s)，默认 0 |
+| `rime_world_set_magnus_enabled(w, enabled)` / `rime_world_get_magnus_enabled(w)` | 马格努斯升力开关（默认关闭） |
+| `rime_world_set_magnus_coefficient(w, coefficient)` / `rime_world_get_magnus_coefficient(w)` | 马格努斯系数 `C_M`（默认 0） |
+| `rime_world_set_atmosphere_enabled(w, enabled)` / `rime_world_get_atmosphere_enabled(w)` | 指数大气密度开关（默认关闭） |
+| `rime_world_set_fluid_viscosity(w, viscosity)` / `rime_world_get_fluid_viscosity(w)` | 流体动力粘滞系数 (Pa·s)，默认 0 |
+| `rime_world_set_fluid_flow(w, x, y, z)` / `rime_world_get_fluid_flow(w, out3)` | 流体流速 (m/s)，默认 0 |
+| `rime_world_set_added_mass_enabled(w, enabled)` / `rime_world_get_added_mass_enabled(w)` | 流体附加质量开关（默认关闭） |
+| `rime_world_set_frame_omega(w, x, y, z)` / `rime_world_get_frame_omega(w, out3)` | 旋转参考系角速度 ω (rad/s)，默认 0 |
+| `rime_world_set_frame_origin(w, x, y, z)` / `rime_world_get_frame_origin(w, out3)` | 旋转参考系原点 (m)，默认 (0,0,0) |
+| `rime_world_set_fixed_substeps(w, substeps)` / `rime_world_get_fixed_substeps(w)` | 每步最少子步数（默认 0，按 `max_substep_dt` 自动切分） |
 
 ### 7.3 刚体
 
@@ -469,10 +519,24 @@ typedef struct RimeJointInfo {
 | `rime_body_set_user_data / get_user_data` | 64 位用户数据（常用作游戏层索引） |
 | `rime_body_get_mass` | 质量 (kg)；静态 / 运动学为 0 |
 | `rime_body_is_sleeping` / `rime_body_wake` | 休眠状态 / 强制唤醒 |
+| `rime_body_set_material(w, id, preset)` / `rime_body_get_material(w, id)` | 套用 `RimeMaterial` 预设（返回 1/0）；读取当前预设编号 |
+| `rime_body_set_restitution_threshold / get_restitution_threshold` | 塑性冲击速度阈值 (m/s)，低于该速度不反弹（默认 0） |
+| `rime_body_set_restitution_decay / get_restitution_decay` | 高速冲击恢复衰减系数，默认 0 |
+| `rime_body_set_stribeck_velocity / get_stribeck_velocity` | Stribeck 特征速度 (m/s)，默认 0（退化为库仑摩擦） |
+| `rime_body_set_magnus_factor / get_magnus_factor` | 逐刚体马格努斯因子，默认 0；材料预设可自动设置 |
 
 所有 `get_*` 在句柄无效时输出 0（四元数输出单位四元数），不会崩溃；所有 setter 对非有限输入直接忽略。
 
-### 7.4 语义约定
+### 7.4 弹簧-阻尼关节（0.7.0）
+
+| 函数 | 说明 |
+| --- | --- |
+| `rime_world_add_spring_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, length, stiffness, damping, hardening, break_distance)` | 创建弹簧关节，返回句柄（失败为 0）；`stiffness` 为胡克刚度 k (N/m)，`damping` 为粘性阻尼 c (N·s/m)，`hardening` 为三次非线性硬化系数，`break_distance` ≤ 0 表示不断裂 |
+| `rime_world_remove_spring_joint(w, handle)` | 移除弹簧关节，1 成功 / 0 失败 |
+| `rime_world_spring_count(w)` | 存活弹簧关节数 |
+| `rime_world_get_spring_info(w, index, out)` | 写入 `RimeSpringInfo`（两端句柄、原长、当前距离、当前弹簧力 N），返回 1/0 |
+
+### 7.5 语义约定
 
 - **运动学刚体**：`1/m = 0`，不受重力与冲量影响，但按自身线 / 角速度积分位置，可带动动态刚体并产生摩擦。适合玩家挡板、移动平台、电梯等。每帧 `set_velocity` 即可驱动。
 - **静态刚体**：`1/m = 0`，位置不变，仍可被 `set_position` / `set_rotation` 手动移动（用于传送静态物体，需自行处理重叠）。
@@ -487,7 +551,7 @@ typedef struct RimeJointInfo {
 
 - 形状仅支持球与长方体（无凸包 / 网格 / 胶囊 / 圆柱 / 复合形状）。
 - CCD 仅对显式启用 `ccd_enabled` 的动态球体生效，扫掠目标为球体或旋转盒体；盒体自身与动态盒体暂不参与 CCD。单步递归切分深度上限为 4，极端速度下仍建议 `dt ≤ 1/60`。
-- 关节仅提供距离关节（支持柔度与阻尼，可等效弹簧）；无铰链 / 滑动 / 固定等关节，无软体、流体、布料。
+- 关节提供距离关节（支持柔度与阻尼）与弹簧-阻尼关节（支持非线性硬化与断裂）；无铰链 / 滑动 / 固定等关节，无软体、布料、自由液面流体求解（流体仅提供浸没浮力、流动、粘滞与附加质量近似）。
 - 碰撞过滤为 group / mask 双向掩码（16 位）；无按形状对（shape pair）或逐接触的细粒度过滤，传感器无进入 / 离开分离事件（离开后再次进入会再次触发 begin）。
 - 滚动阻力采用法向力前移近似模型（Crr ∈ [0, 1]），不建模接触面形变与滞回回弹。
 - 接触求解采用逐接触顺序冲量；热启动按上一子步缓存（无持久接触流形与 feature id），高层堆叠在极端压力下仍可能有轻微抖动，对 `≤ 10` 层堆叠实测稳定。
@@ -503,6 +567,21 @@ typedef struct RimeJointInfo {
 ---
 
 ## 9.1 更新记录
+
+### 0.7.0
+
+- 新增**真实世界物理套件**，让仿真摆脱"理想刚体"的塑料感：
+  - `src/material.rs`：12 种真实材料预设（钢 / 铝 / 橡胶 / 木 / 玻璃 / 冰 / 混凝土 / 塑料 / 皮革 / 网球 / 保龄球 / 软木），一键套用密度、惯量、摩擦、恢复、迎风面积、马格努斯因子等全套参数。
+  - **塑性冲击与恢复衰减**：`restitution_threshold` 使低速撞击不反弹，`restitution_decay` 使高速撞击恢复系数衰减。
+  - **Stribeck 摩擦曲线**：`stribeck_velocity` 控制低速粘滑与高速更滑的过渡。
+  - **风场、空气粘滞与指数大气**：`wind`、`air_viscosity`、Stokes 线性阻力与自旋阻尼、`atmosphere_enabled` 高度衰减。
+  - **马格努斯效应**：`magnus_enabled` / `magnus_coefficient` / `magnus_factor`，旋转体在气流中产生横向升力。
+  - **流体真实化**：`fluid_flow`、`fluid_viscosity`、可选 `added_mass_enabled` 附加质量（默认关闭以兼容旧浮力定律）。
+  - **旋转参考系**：`frame_omega` / `frame_origin` 提供科里奥利力与离心力。
+  - `src/spring.rs`：**弹簧-阻尼关节**（胡克 + 三次硬化 + 粘性阻尼 + 断裂距离）与 `set_fixed_substeps` 固定子步。
+- 全部新参数默认关闭 / 为 0，0.6.0 场景行为与测试结果完全兼容。
+- C ABI 升级至 `0.7.0`：新增 `RimeMaterial`、`RimeSpringInfo` 与 36 个函数（总导出 113 个符号）；**同步全部语言绑定**：Rust API、C（`rime.h`）、C++（`rime.hpp`）、Python（`rime.py`）、Java/JNI（`RimeNative` / `RimeWorld` / `RimeSpringInfo` / `rime_jni.cpp`）、Lua 5.4（`rime_lua.c`），并更新全部 5 套语言示例。
+- 新增 10 项真实世界物理回归（`tests/realism.rs`），测试总数 43 → 53；`make test` 覆盖 Rust / C / C++ / Python / Java，`make lua` 覆盖 Lua 5.4，全部通过。
 
 ### 0.6.0
 

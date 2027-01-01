@@ -385,4 +385,129 @@ JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_pointQuery(JNIEnv* e
     return JNI_TRUE;
 }
 
+/* 0.7.0: realism fields, materials, spring joints */
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setWind(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_wind(W(world), x, y, z);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getWind(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float v[3]; rime_world_get_wind(W(world), v); put_floats(env, out, v, 3);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAirViscosity(JNIEnv*, jclass, jlong world, jfloat v) {
+    rime_world_set_air_viscosity(W(world), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getAirViscosity(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_air_viscosity(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMagnusEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_magnus_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isMagnusEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_magnus_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMagnusCoefficient(JNIEnv*, jclass, jlong world, jfloat v) {
+    rime_world_set_magnus_coefficient(W(world), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getMagnusCoefficient(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_magnus_coefficient(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAtmosphereEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_atmosphere_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isAtmosphereEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_atmosphere_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFluidViscosity(JNIEnv*, jclass, jlong world, jfloat v) {
+    rime_world_set_fluid_viscosity(W(world), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getFluidViscosity(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_fluid_viscosity(W(world));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFluidFlow(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_fluid_flow(W(world), x, y, z);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getFluidFlow(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float v[3]; rime_world_get_fluid_flow(W(world), v); put_floats(env, out, v, 3);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setAddedMassEnabled(JNIEnv*, jclass, jlong world, jboolean enabled) {
+    rime_world_set_added_mass_enabled(W(world), enabled ? 1u : 0u);
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_isAddedMassEnabled(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_added_mass_enabled(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFrameOmega(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_frame_omega(W(world), x, y, z);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getFrameOmega(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float v[3]; rime_world_get_frame_omega(W(world), v); put_floats(env, out, v, 3);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFrameOrigin(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_set_frame_origin(W(world), x, y, z);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_getFrameOrigin(JNIEnv* env, jclass, jlong world, jfloatArray out) {
+    float v[3]; rime_world_get_frame_origin(W(world), v); put_floats(env, out, v, 3);
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFixedSubsteps(JNIEnv*, jclass, jlong world, jint n) {
+    rime_world_set_fixed_substeps(W(world), static_cast<uint32_t>(n));
+}
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_getFixedSubsteps(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_get_fixed_substeps(W(world)));
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_setMaterial(JNIEnv*, jclass, jlong world, jint id, jint preset) {
+    return rime_body_set_material(W(world), static_cast<uint32_t>(id), static_cast<uint32_t>(preset)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_getMaterial(JNIEnv*, jclass, jlong world, jint id) {
+    return static_cast<jint>(rime_body_get_material(W(world), static_cast<uint32_t>(id)));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRestitutionThreshold(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_restitution_threshold(W(world), static_cast<uint32_t>(id), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getRestitutionThreshold(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_restitution_threshold(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setRestitutionDecay(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_restitution_decay(W(world), static_cast<uint32_t>(id), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getRestitutionDecay(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_restitution_decay(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setStribeckVelocity(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_stribeck_velocity(W(world), static_cast<uint32_t>(id), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getStribeckVelocity(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_stribeck_velocity(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setMagnusFactor(JNIEnv*, jclass, jlong world, jint id, jfloat v) {
+    rime_body_set_magnus_factor(W(world), static_cast<uint32_t>(id), v);
+}
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getMagnusFactor(JNIEnv*, jclass, jlong world, jint id) {
+    return rime_body_get_magnus_factor(W(world), static_cast<uint32_t>(id));
+}
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addSpringJoint(JNIEnv*, jclass, jlong world,
+    jint a, jint b, jfloat lax, jfloat lay, jfloat laz, jfloat lbx, jfloat lby, jfloat lbz,
+    jfloat length, jfloat stiffness, jfloat damping, jfloat hardening, jfloat breakDistance) {
+    return static_cast<jint>(rime_world_add_spring_joint(W(world),
+        static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+        lax, lay, laz, lbx, lby, lbz, length, stiffness, damping, hardening, breakDistance));
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeSpringJoint(JNIEnv*, jclass, jlong world, jint handle) {
+    return rime_world_remove_spring_joint(W(world), static_cast<uint32_t>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_springCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_spring_count(W(world)));
+}
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_getSpringInfo(JNIEnv* env, jclass, jlong world,
+    jint index, jintArray ids, jfloatArray data) {
+    RimeSpringInfo info;
+    if (!rime_world_get_spring_info(W(world), static_cast<uint32_t>(index), &info)) return JNI_FALSE;
+    if (ids && env->GetArrayLength(ids) >= 2) {
+        jint v[2] = {static_cast<jint>(info.body_a), static_cast<jint>(info.body_b)};
+        env->SetIntArrayRegion(ids, 0, 2, v);
+    }
+    if (data && env->GetArrayLength(data) >= 3) {
+        jfloat v[3] = {info.length, info.distance, info.force};
+        env->SetFloatArrayRegion(data, 0, 3, v);
+    }
+    return JNI_TRUE;
+}
+
 }

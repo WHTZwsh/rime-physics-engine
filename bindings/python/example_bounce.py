@@ -60,8 +60,27 @@ def main():
         assert abs(w.static_friction(j1) - 0.8) < 1e-6
         assert abs(w.rolling_friction(j1) - 0.02) < 1e-6
         assert w.ccd_enabled(j1)
-        print("0.6.0 algorithms: joint=%s ccd=%s rolling=%.2f static=%.2f" % (
+        print("0.7.0 algorithms: joint=%s ccd=%s rolling=%.2f static=%.2f" % (
             info, w.ccd_enabled(j1), w.rolling_friction(j1), w.static_friction(j1)))
+
+        # 0.7.0: 真实物理场、材料库与弹簧关节
+        w.set_wind(1.0, 0.0, 0.0)
+        w.set_magnus_enabled(True)
+        w.set_fixed_substeps(4)
+        rball = w.add_sphere(0.034, 362.0, 0.0, 2.0, 0.0)
+        ranch = w.add_sphere(0.05, 1000.0, -1.0, 2.0, 0.0, rime.RIME_STATIC)
+        assert w.set_material(rball, rime.RIME_MATERIAL_TENNIS_BALL)
+        assert w.material(rball) == rime.RIME_MATERIAL_TENNIS_BALL
+        sh = w.add_spring_joint(ranch, rball, 0.5, 20.0, 0.4)
+        assert sh != 0 and w.spring_count() == 1
+        for _ in range(30):
+            w.step(1.0 / 120.0)
+        si = w.get_spring_info(0)
+        assert si is not None
+        print("realism: wind=%s magnus=%s substeps=%d material=%d spring=%d force=%.2f" % (
+            w.wind(), w.magnus_enabled(), w.fixed_substeps(), w.material(rball), sh, si["force"]))
+        assert w.wind() == (1.0, 0.0, 0.0) and w.magnus_enabled() and w.fixed_substeps() == 4
+        assert w.remove_spring_joint(sh) and w.spring_count() == 0
     print("python binding OK")
 
 

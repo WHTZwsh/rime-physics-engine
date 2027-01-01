@@ -1,5 +1,6 @@
 import com.rime.physics.RimeContact;
 import com.rime.physics.RimeJoint;
+import com.rime.physics.RimeSpringInfo;
 import com.rime.physics.RimeWorld;
 
 public final class RimeDemo {
@@ -55,7 +56,31 @@ public final class RimeDemo {
             if (Math.abs(w.getStaticFriction(j1) - 0.8f) > 1e-6f || Math.abs(w.getRollingFriction(j1) - 0.02f) > 1e-6f || !w.getCcdEnabled(j1)) {
                 throw new AssertionError("0.3.0 body parameters failed");
             }
-            System.out.println("0.6.0 algorithms: joint=" + ji + " ccd=true rolling=0.02 static=0.8");
+            System.out.println("0.7.0 algorithms: joint=" + ji + " ccd=true rolling=0.02 static=0.8");
+
+            // 0.7.0: 真实物理场、材料库与弹簧关节
+            w.setWind(1f, 0f, 0f);
+            w.setMagnusEnabled(true);
+            w.setFixedSubsteps(4);
+            int rball = w.addSphere(0.034f, 362f, 0f, 2f, 0f);
+            int ranch = w.addSphere(0.05f, 1000f, -1f, 2f, 0f, RimeWorld.STATIC);
+            if (!w.setMaterial(rball, RimeWorld.MATERIAL_TENNIS_BALL)
+                    || w.getMaterial(rball) != RimeWorld.MATERIAL_TENNIS_BALL) {
+                throw new AssertionError("material preset failed");
+            }
+            int sh = w.addSpringJoint(ranch, rball, 0.5f, 20f, 0.4f);
+            if (sh == 0 || w.springCount() != 1) throw new AssertionError("spring creation failed");
+            for (int i = 0; i < 30; ++i) w.step(1f / 120f);
+            RimeSpringInfo si = w.getSpringInfo(0);
+            if (si == null) throw new AssertionError("spring info failed");
+            float[] wind = w.getWind();
+            System.out.println("realism: wind=" + wind[0] + " magnus=" + w.isMagnusEnabled()
+                    + " substeps=" + w.getFixedSubsteps() + " material=" + w.getMaterial(rball)
+                    + " spring=" + sh + " force=" + si.force);
+            if (Math.abs(wind[0] - 1f) > 1e-5f || !w.isMagnusEnabled() || w.getFixedSubsteps() != 4
+                    || !w.removeSpringJoint(sh) || w.springCount() != 0) {
+                throw new AssertionError("0.7.0 realism failed");
+            }
         }
         System.out.println("java binding OK");
     }

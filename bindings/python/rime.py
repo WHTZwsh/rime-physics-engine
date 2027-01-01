@@ -5,6 +5,20 @@ RIME_DYNAMIC = 0
 RIME_STATIC = 1
 RIME_KINEMATIC = 2
 
+RIME_MATERIAL_CUSTOM = 0
+RIME_MATERIAL_STEEL = 1
+RIME_MATERIAL_ALUMINUM = 2
+RIME_MATERIAL_RUBBER = 3
+RIME_MATERIAL_WOOD = 4
+RIME_MATERIAL_GLASS = 5
+RIME_MATERIAL_ICE = 6
+RIME_MATERIAL_CONCRETE = 7
+RIME_MATERIAL_PLASTIC = 8
+RIME_MATERIAL_LEATHER = 9
+RIME_MATERIAL_TENNIS_BALL = 10
+RIME_MATERIAL_BOWLING_BALL = 11
+RIME_MATERIAL_CORK = 12
+
 
 class RimeContact(ctypes.Structure):
     _fields_ = [
@@ -102,6 +116,28 @@ class RimePointHit(ctypes.Structure):
 
     def __repr__(self):
         return "RimePointHit(%r)" % self.to_dict()
+
+
+class RimeSpringInfo(ctypes.Structure):
+    _fields_ = [
+        ("body_a", ctypes.c_uint32),
+        ("body_b", ctypes.c_uint32),
+        ("length", ctypes.c_float),
+        ("distance", ctypes.c_float),
+        ("force", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "length": self.length,
+            "distance": self.distance,
+            "force": self.force,
+        }
+
+    def __repr__(self):
+        return "RimeSpringInfo(%r)" % self.to_dict()
 
 
 def _find_library():
@@ -248,6 +284,49 @@ def _configure(lib):
     lib.rime_world_raycast.restype = c_uint32
     lib.rime_world_point_query.argtypes = [c_void_p, c_float, c_float, c_float, ctypes.POINTER(RimePointHit)]
     lib.rime_world_point_query.restype = c_uint32
+    # 0.7.0
+    for name in ("rime_world_set_wind", "rime_world_set_fluid_flow",
+                 "rime_world_set_frame_omega", "rime_world_set_frame_origin"):
+        getattr(lib, name).argtypes = [c_void_p, c_float, c_float, c_float]
+    for name in ("rime_world_get_wind", "rime_world_get_fluid_flow",
+                 "rime_world_get_frame_omega", "rime_world_get_frame_origin"):
+        getattr(lib, name).argtypes = [c_void_p, pf]
+    for name in ("rime_world_set_air_viscosity", "rime_world_set_magnus_coefficient",
+                 "rime_world_set_fluid_viscosity"):
+        getattr(lib, name).argtypes = [c_void_p, c_float]
+    for name in ("rime_world_get_air_viscosity", "rime_world_get_magnus_coefficient",
+                 "rime_world_get_fluid_viscosity"):
+        getattr(lib, name).argtypes = [c_void_p]
+        getattr(lib, name).restype = c_float
+    for name in ("rime_world_set_magnus_enabled", "rime_world_set_atmosphere_enabled",
+                 "rime_world_set_added_mass_enabled"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32]
+    for name in ("rime_world_get_magnus_enabled", "rime_world_get_atmosphere_enabled",
+                 "rime_world_get_added_mass_enabled"):
+        getattr(lib, name).argtypes = [c_void_p]
+        getattr(lib, name).restype = c_uint32
+    lib.rime_world_set_fixed_substeps.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_get_fixed_substeps.argtypes = [c_void_p]
+    lib.rime_world_get_fixed_substeps.restype = c_uint32
+    lib.rime_body_set_material.argtypes = [c_void_p, c_uint32, c_uint32]
+    lib.rime_body_set_material.restype = c_uint32
+    lib.rime_body_get_material.argtypes = [c_void_p, c_uint32]
+    lib.rime_body_get_material.restype = c_uint32
+    for name in ("rime_body_set_restitution_threshold", "rime_body_set_restitution_decay",
+                 "rime_body_set_stribeck_velocity", "rime_body_set_magnus_factor"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32, c_float]
+    for name in ("rime_body_get_restitution_threshold", "rime_body_get_restitution_decay",
+                 "rime_body_get_stribeck_velocity", "rime_body_get_magnus_factor"):
+        getattr(lib, name).argtypes = [c_void_p, c_uint32]
+        getattr(lib, name).restype = c_float
+    lib.rime_world_add_spring_joint.argtypes = [c_void_p, c_uint32, c_uint32] + [c_float] * 11
+    lib.rime_world_add_spring_joint.restype = c_uint32
+    lib.rime_world_remove_spring_joint.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_remove_spring_joint.restype = c_uint32
+    lib.rime_world_spring_count.argtypes = [c_void_p]
+    lib.rime_world_spring_count.restype = c_uint32
+    lib.rime_world_get_spring_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeSpringInfo)]
+    lib.rime_world_get_spring_info.restype = c_uint32
     return lib
 
 
@@ -547,3 +626,126 @@ class World:
 
     def joints(self):
         return [self.get_joint_info(i) for i in range(self.joint_count())]
+
+    # 0.7.0: 真实物理场、材料库与弹簧关节
+    def _world_vec(self, fn):
+        out = (ctypes.c_float * 3)()
+        fn(self._p(), out)
+        return tuple(out[i] for i in range(3))
+
+    def set_wind(self, x, y, z):
+        self._lib.rime_world_set_wind(self._p(), x, y, z)
+
+    def wind(self):
+        return self._world_vec(self._lib.rime_world_get_wind)
+
+    def set_air_viscosity(self, value):
+        self._lib.rime_world_set_air_viscosity(self._p(), value)
+
+    def air_viscosity(self):
+        return self._lib.rime_world_get_air_viscosity(self._p())
+
+    def set_magnus_enabled(self, enabled):
+        self._lib.rime_world_set_magnus_enabled(self._p(), 1 if enabled else 0)
+
+    def magnus_enabled(self):
+        return bool(self._lib.rime_world_get_magnus_enabled(self._p()))
+
+    def set_magnus_coefficient(self, value):
+        self._lib.rime_world_set_magnus_coefficient(self._p(), value)
+
+    def magnus_coefficient(self):
+        return self._lib.rime_world_get_magnus_coefficient(self._p())
+
+    def set_atmosphere_enabled(self, enabled):
+        self._lib.rime_world_set_atmosphere_enabled(self._p(), 1 if enabled else 0)
+
+    def atmosphere_enabled(self):
+        return bool(self._lib.rime_world_get_atmosphere_enabled(self._p()))
+
+    def set_fluid_viscosity(self, value):
+        self._lib.rime_world_set_fluid_viscosity(self._p(), value)
+
+    def fluid_viscosity(self):
+        return self._lib.rime_world_get_fluid_viscosity(self._p())
+
+    def set_fluid_flow(self, x, y, z):
+        self._lib.rime_world_set_fluid_flow(self._p(), x, y, z)
+
+    def fluid_flow(self):
+        return self._world_vec(self._lib.rime_world_get_fluid_flow)
+
+    def set_added_mass_enabled(self, enabled):
+        self._lib.rime_world_set_added_mass_enabled(self._p(), 1 if enabled else 0)
+
+    def added_mass_enabled(self):
+        return bool(self._lib.rime_world_get_added_mass_enabled(self._p()))
+
+    def set_frame_omega(self, x, y, z):
+        self._lib.rime_world_set_frame_omega(self._p(), x, y, z)
+
+    def frame_omega(self):
+        return self._world_vec(self._lib.rime_world_get_frame_omega)
+
+    def set_frame_origin(self, x, y, z):
+        self._lib.rime_world_set_frame_origin(self._p(), x, y, z)
+
+    def frame_origin(self):
+        return self._world_vec(self._lib.rime_world_get_frame_origin)
+
+    def set_fixed_substeps(self, n):
+        self._lib.rime_world_set_fixed_substeps(self._p(), n)
+
+    def fixed_substeps(self):
+        return self._lib.rime_world_get_fixed_substeps(self._p())
+
+    def set_material(self, body, preset):
+        return bool(self._lib.rime_body_set_material(self._p(), body, preset))
+
+    def material(self, body):
+        return self._lib.rime_body_get_material(self._p(), body)
+
+    def set_restitution_threshold(self, body, value):
+        self._lib.rime_body_set_restitution_threshold(self._p(), body, value)
+
+    def restitution_threshold(self, body):
+        return self._lib.rime_body_get_restitution_threshold(self._p(), body)
+
+    def set_restitution_decay(self, body, value):
+        self._lib.rime_body_set_restitution_decay(self._p(), body, value)
+
+    def restitution_decay(self, body):
+        return self._lib.rime_body_get_restitution_decay(self._p(), body)
+
+    def set_stribeck_velocity(self, body, value):
+        self._lib.rime_body_set_stribeck_velocity(self._p(), body, value)
+
+    def stribeck_velocity(self, body):
+        return self._lib.rime_body_get_stribeck_velocity(self._p(), body)
+
+    def set_magnus_factor(self, body, value):
+        self._lib.rime_body_set_magnus_factor(self._p(), body, value)
+
+    def magnus_factor(self, body):
+        return self._lib.rime_body_get_magnus_factor(self._p(), body)
+
+    def add_spring_joint(self, a, b, length, stiffness, damping,
+                         local_a=(0.0, 0.0, 0.0), local_b=(0.0, 0.0, 0.0),
+                         hardening=0.0, break_distance=0.0):
+        return self._lib.rime_world_add_spring_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2],
+            length, stiffness, damping, hardening, break_distance)
+
+    def remove_spring_joint(self, handle):
+        return bool(self._lib.rime_world_remove_spring_joint(self._p(), handle))
+
+    def spring_count(self):
+        return self._lib.rime_world_spring_count(self._p())
+
+    def get_spring_info(self, index):
+        info = RimeSpringInfo()
+        return info.to_dict() if self._lib.rime_world_get_spring_info(self._p(), index, ctypes.byref(info)) else None
+
+    def springs(self):
+        return [self.get_spring_info(i) for i in range(self.spring_count())]

@@ -1,3 +1,4 @@
+use crate::material::MaterialPreset;
 use crate::math::{Mat3, Quat, Vec3};
 use crate::shape::Shape;
 
@@ -51,6 +52,11 @@ pub struct Body {
     pub charge: f32,
     pub drag_coefficient: f32,
     pub drag_area: f32,
+    pub restitution_threshold: f32,
+    pub restitution_decay: f32,
+    pub stribeck_velocity: f32,
+    pub magnus_factor: f32,
+    pub material: MaterialPreset,
     pub aabb_min: Vec3,
     pub aabb_max: Vec3,
     pub sleeping: bool,
@@ -111,6 +117,11 @@ impl Body {
             charge: 0.0,
             drag_coefficient: 0.0,
             drag_area: 0.0,
+            restitution_threshold: 0.0,
+            restitution_decay: 0.0,
+            stribeck_velocity: 0.0,
+            magnus_factor: 0.0,
+            material: MaterialPreset::Custom,
             aabb_min: pos,
             aabb_max: pos,
             sleeping: false,

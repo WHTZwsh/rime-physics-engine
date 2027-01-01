@@ -63,6 +63,27 @@ int main(void) {
            jh, rime_world_joint_count(w2), got, ji.length, ji.distance);
     ok = ok && jh != 0 && got == 1 && fabsf(ji.distance - 2.0f) < 0.05f
          && rime_world_remove_distance_joint(w2, jh) == 1 && rime_world_joint_count(w2) == 0;
+
+    /* 0.7.0: 真实物理场、材料库与弹簧关节 */
+    rime_world_set_wind(w2, 1.0f, 0.0f, 0.0f);
+    rime_world_set_magnus_enabled(w2, 1);
+    rime_world_set_fixed_substeps(w2, 4);
+    float wind[3];
+    rime_world_get_wind(w2, wind);
+    uint32_t rball = rime_world_add_sphere(w2, 0.034f, 362.0f, 0.0f, 2.0f, 0.0f, RIME_DYNAMIC);
+    uint32_t ranch = rime_world_add_sphere(w2, 0.05f, 1000.0f, -1.0f, 2.0f, 0.0f, RIME_STATIC);
+    int mat = rime_body_set_material(w2, rball, RIME_MATERIAL_TENNIS_BALL);
+    uint32_t sh = rime_world_add_spring_joint(w2, ranch, rball, 0, 0, 0, 0, 0, 0, 0.5f, 20.0f, 0.4f, 0.0f, 0.0f);
+    for (int i = 0; i < 30; ++i) rime_world_step(w2, 1.0f / 120.0f);
+    RimeSpringInfo si;
+    int sgot = rime_world_get_spring_info(w2, 0, &si);
+    printf("realism: wind=%.1f magnus=%u substeps=%u material=%u spring=%u count=%u force=%.2f\n",
+           wind[0], rime_world_get_magnus_enabled(w2), rime_world_get_fixed_substeps(w2),
+           rime_body_get_material(w2, rball), sh, rime_world_spring_count(w2), sgot ? si.force : 0.0f);
+    ok = ok && mat == 1 && rime_body_get_material(w2, rball) == RIME_MATERIAL_TENNIS_BALL
+         && rime_world_get_magnus_enabled(w2) == 1 && rime_world_get_fixed_substeps(w2) == 4
+         && fabsf(wind[0] - 1.0f) < 1e-5f && sh != 0 && sgot == 1
+         && rime_world_remove_spring_joint(w2, sh) == 1 && rime_world_spring_count(w2) == 0;
     rime_world_destroy(w2);
     return (bounces >= 3 && ok) ? 0 : 1;
 }

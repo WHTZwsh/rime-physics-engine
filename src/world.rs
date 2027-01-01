@@ -2,8 +2,10 @@ use crate::body::{Body, BodyKind};
 use crate::ccd::sweep_sphere;
 use crate::collide::{collide, Manifold};
 use crate::joint::{prepare_joint, solve_joint, DistanceJoint, JointInfo, JointSolverData};
+use crate::material::{self, MaterialPreset};
 use crate::math::{Quat, Vec3};
 use crate::shape::Shape;
+use crate::spring::{self, SpringInfo, SpringJoint};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,6 +39,19 @@ pub struct World {
     pub fluid_density: f32,
     pub fluid_level: f32,
     pub air_density: f32,
+    pub wind: Vec3,
+    pub air_viscosity: f32,
+    pub magnus_enabled: bool,
+    pub magnus_coefficient: f32,
+    pub atmosphere_enabled: bool,
+    pub fluid_viscosity: f32,
+    pub fluid_flow: Vec3,
+    pub added_mass_enabled: bool,
+    pub frame_omega: Vec3,
+    pub frame_origin: Vec3,
+    pub fixed_substeps: u32,
+    springs: Vec<SpringJoint>,
+    spring_free: Vec<u32>,
     order: Vec<u32>,
     pairs: Vec<(u32, u32)>,
     manifolds: Vec<Manifold>,
@@ -78,6 +93,19 @@ impl World {
             fluid_density: 0.0,
             fluid_level: 0.0,
             air_density: 1.225,
+            wind: Vec3::ZERO,
+            air_viscosity: 1.81e-5,
+            magnus_enabled: false,
+            magnus_coefficient: 0.5,
+            atmosphere_enabled: false,
+            fluid_viscosity: 0.0,
+            fluid_flow: Vec3::ZERO,
+            added_mass_enabled: false,
+            frame_omega: Vec3::ZERO,
+            frame_origin: Vec3::ZERO,
+            fixed_substeps: 1,
+            springs: Vec::new(),
+            spring_free: Vec::new(),
             order: Vec::new(),
             pairs: Vec::new(),
             manifolds: Vec::new(),
@@ -132,6 +160,79 @@ impl World {
     pub fn set_air_density(&mut self, density: f32) {
         if density.is_finite() && density >= 0.0 {
             self.air_density = density;
+        }
+    }
+
+    fn finite_vec(v: Vec3) -> bool {
+        v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+    }
+
+    pub fn set_wind(&mut self, wind: Vec3) {
+        if Self::finite_vec(wind) {
+            self.wind = wind;
+        }
+    }
+
+    pub fn set_air_viscosity(&mut self, viscosity: f32) {
+        if viscosity.is_finite() && viscosity >= 0.0 {
+            self.air_viscosity = viscosity;
+        }
+    }
+
+    pub fn set_magnus_enabled(&mut self, enabled: bool) {
+        self.magnus_enabled = enabled;
+    }
+
+    pub fn set_magnus_coefficient(&mut self, coefficient: f32) {
+        if coefficient.is_finite() && coefficient >= 0.0 {
+            self.magnus_coefficient = coefficient;
+        }
+    }
+
+    pub fn set_atmosphere_enabled(&mut self, enabled: bool) {
+        self.atmosphere_enabled = enabled;
+    }
+
+    pub fn set_fluid_viscosity(&mut self, viscosity: f32) {
+        if viscosity.is_finite() && viscosity >= 0.0 {
+            self.fluid_viscosity = viscosity;
+        }
+    }
+
+    pub fn set_fluid_flow(&mut self, flow: Vec3) {
+        if Self::finite_vec(flow) {
+            self.fluid_flow = flow;
+        }
+    }
+
+    pub fn set_added_mass_enabled(&mut self, enabled: bool) {
+        self.added_mass_enabled = enabled;
+    }
+
+    pub fn set_frame_omega(&mut self, omega: Vec3) {
+        if Self::finite_vec(omega) {
+            self.frame_omega = omega;
+        }
+    }
+
+    pub fn set_frame_origin(&mut self, origin: Vec3) {
+        if Self::finite_vec(origin) {
+            self.frame_origin = origin;
+        }
+    }
+
+    pub fn set_fixed_substeps(&mut self, substeps: u32) {
+        let n = substeps.clamp(1, 64);
+        self.fixed_substeps = n;
+        if self.max_substeps < n {
+            self.max_substeps = n;
+        }
+    }
+
+    pub fn set_body_material(&mut self, handle: u32, preset: MaterialPreset) -> bool {
+        match self.body_index(handle) {
+            Some(i) => material::apply_to_body(&mut self.bodies[i], preset),
+            None => false,
         }
     }
 
@@ -418,6 +519,121 @@ impl World {
         None
     }
 
+    /// 弹簧-阻尼关节：F = k*(d-L) + hardening*(d-L)^3 + c*vn。
+    /// break_distance > 0 时超过该距离自动断裂并移除关节。
+    pub fn add_spring_joint(
+        &mut self,
+        a: u32,
+        b: u32,
+        local_a: Vec3,
+        local_b: Vec3,
+        length: f32,
+        stiffness: f32,
+        damping: f32,
+        hardening: f32,
+        break_distance: f32,
+    ) -> u32 {
+        if a == b || self.body_index(a).is_none() || self.body_index(b).is_none() {
+            return 0;
+        }
+        let ok = [length, stiffness, damping, hardening, break_distance]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0)
+            && [local_a.x, local_a.y, local_a.z, local_b.x, local_b.y, local_b.z]
+                .iter()
+                .all(|v| v.is_finite());
+        if !ok {
+            return 0;
+        }
+        let (idx, gen) = if let Some(i) = self.spring_free.pop() {
+            (i as usize, self.springs[i as usize].gen)
+        } else {
+            if self.springs.len() > 65533 {
+                return 0;
+            }
+            (self.springs.len(), 0)
+        };
+        let handle = ((gen & 0xffff) << 16) | ((idx as u32) + 1);
+        if handle == 0 {
+            self.spring_free.push(idx as u32);
+            return 0;
+        }
+        let s = SpringJoint {
+            handle,
+            gen,
+            body_a: a,
+            body_b: b,
+            local_a,
+            local_b,
+            length,
+            stiffness,
+            damping,
+            hardening,
+            break_distance,
+            force: 0.0,
+            alive: true,
+        };
+        if idx == self.springs.len() {
+            self.springs.push(s);
+        } else {
+            self.springs[idx] = s;
+        }
+        for body in &mut self.bodies {
+            if body.alive && (body.handle == a || body.handle == b) {
+                body.wake();
+            }
+        }
+        handle
+    }
+
+    pub fn remove_spring_joint(&mut self, handle: u32) -> bool {
+        let low = handle & 0xffff;
+        if low == 0 {
+            return false;
+        }
+        let idx = (low - 1) as usize;
+        if let Some(s) = self.springs.get_mut(idx) {
+            if s.alive && s.handle == handle {
+                s.alive = false;
+                s.gen = s.gen.wrapping_add(1);
+                s.force = 0.0;
+                self.spring_free.push(idx as u32);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn spring_count(&self) -> usize {
+        self.springs.iter().filter(|s| s.alive).count()
+    }
+
+    pub fn spring_info(&self, i: usize) -> Option<SpringInfo> {
+        let mut seen = 0;
+        for s in &self.springs {
+            if !s.alive {
+                continue;
+            }
+            if seen == i {
+                let ai = self.body_index(s.body_a)?;
+                let bi = self.body_index(s.body_b)?;
+                let a = &self.bodies[ai];
+                let b = &self.bodies[bi];
+                let pa = a.pos + a.rot.rotate(s.local_a);
+                let pb = b.pos + b.rot.rotate(s.local_b);
+                return Some(SpringInfo {
+                    body_a: s.body_a,
+                    body_b: s.body_b,
+                    length: s.length,
+                    distance: (pb - pa).len(),
+                    force: s.force,
+                });
+            }
+            seen += 1;
+        }
+        None
+    }
+
     pub fn step(&mut self, dt: f32) {
         self.events.clear();
         if !dt.is_finite() || dt <= 0.0 || self.bodies.is_empty() {
@@ -426,7 +642,8 @@ impl World {
             return;
         }
         let dt = dt.min(0.5);
-        let n = ((dt / self.max_substep_dt).ceil() as u32).clamp(1, self.max_substeps);
+        let base = ((dt / self.max_substep_dt).ceil() as u32).clamp(1, self.max_substeps);
+        let n = base.max(self.fixed_substeps).max(1);
         let h = dt / n as f32;
         for _ in 0..n {
             self.substep_ccd(h, 0);
@@ -578,8 +795,12 @@ impl World {
     }
 
     fn integrate_forces(&mut self, h: f32) {
+        spring::apply_springs(&mut self.bodies, &mut self.springs, &mut self.spring_free);
         self.apply_field_forces();
         let g = self.gravity;
+        let fluid_density = self.fluid_density;
+        let fluid_level = self.fluid_level;
+        let added_mass_enabled = self.added_mass_enabled;
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -595,7 +816,18 @@ impl World {
                 continue;
             }
             b.update_inertia();
-            let acc = g * b.gravity_scale + b.force * b.inv_mass;
+            // 流体附加质量（球体理论值 0.5ρV）：浸没越深惯性越大，水下运动更真实。
+            let added_mass = if added_mass_enabled && fluid_density > 0.0 {
+                0.5 * fluid_density * submerged_volume(b, fluid_level)
+            } else {
+                0.0
+            };
+            let inv_mass_eff = if b.mass + added_mass > 1e-9 {
+                1.0 / (b.mass + added_mass)
+            } else {
+                b.inv_mass
+            };
+            let acc = (g * b.gravity_scale * b.mass + b.force) * inv_mass_eff;
             let lv = 1.0 / (1.0 + h * b.linear_damping.max(0.0));
             b.vel = (b.vel + acc * h) * lv;
             let av = 1.0 / (1.0 + h * b.angular_damping.max(0.0));
@@ -700,6 +932,8 @@ impl World {
             let n = m.normal;
             let tang = m.tangent;
             let restitution = m.restitution;
+            let rest_threshold = a.restitution_threshold.max(b.restitution_threshold);
+            let rest_decay = a.restitution_decay.max(b.restitution_decay);
             for pi in 0..m.count {
                 let p = &mut m.points[pi];
                 let rna = p.ra.cross(n);
@@ -715,7 +949,16 @@ impl World {
                 }
                 let rv = (vb + wb.cross(p.rb)) - (va + wa.cross(p.ra));
                 let vn0 = rv.dot(n);
-                p.bias = if vn0 < -1.0 { -restitution * vn0 } else { 0.0 };
+                let impact = (-vn0).max(0.0);
+                // 真实材料：低于塑性阈值不反弹，高速碰撞恢复系数随冲击速度衰减。
+                let e_eff = if rest_threshold > 0.0 && impact <= rest_threshold {
+                    0.0
+                } else if rest_decay > 0.0 && impact > rest_threshold {
+                    restitution / (1.0 + rest_decay * (impact - rest_threshold))
+                } else {
+                    restitution
+                };
+                p.bias = if vn0 < -1.0 { -e_eff * vn0 } else { 0.0 };
                 let pen = (p.penetration - SLOP).max(0.0);
                 p.bias_pos = (BETA * pen * inv_h).min(MAX_BIAS);
                 p.normal_impulse = 0.0;
@@ -918,7 +1161,15 @@ impl World {
                         let djt = -vt * p.mass_t[ti];
                         let old = p.tangent_impulse[ti];
                         let static_limit = m.static_friction * p.normal_impulse;
-                        let kinetic_limit = m.friction * p.normal_impulse;
+                        // Stribeck 摩擦曲线：低速滑动更粘、高速更滑，可复现粘滑（stick-slip）。
+                        let vs = self.bodies[ai].stribeck_velocity.max(self.bodies[bi].stribeck_velocity);
+                        let kinetic_mu = if vs > 0.0 && m.static_friction > m.friction {
+                            let s = vt / vs;
+                            m.friction + (m.static_friction - m.friction) * (-s * s).exp()
+                        } else {
+                            m.friction
+                        };
+                        let kinetic_limit = kinetic_mu * p.normal_impulse;
                         // 静摩擦可完全锁住切向滑移；超出静摩擦上限后转为动摩擦。
                         let max_f = if (old + djt).abs() <= static_limit {
                             static_limit
@@ -1324,7 +1575,16 @@ impl World {
         let bfield = self.magnetic_field;
         let fluid_density = self.fluid_density;
         let fluid_level = self.fluid_level;
+        let fluid_viscosity = self.fluid_viscosity;
+        let fluid_flow = self.fluid_flow;
         let air_density = self.air_density;
+        let air_viscosity = self.air_viscosity;
+        let wind = self.wind;
+        let magnus_enabled = self.magnus_enabled;
+        let magnus_coeff = self.magnus_coefficient;
+        let atmosphere_enabled = self.atmosphere_enabled;
+        let frame_omega = self.frame_omega;
+        let frame_origin = self.frame_origin;
         let gravity = self.gravity;
         if g_enabled || em {
             for i in 0..n {
@@ -1360,23 +1620,74 @@ impl World {
                 continue;
             }
             let mut force = Vec3::ZERO;
+            let mut torque = Vec3::ZERO;
             if em && b.charge != 0.0 && bfield.len_sq() > 0.0 {
                 force += b.vel.cross(bfield) * b.charge;
             }
-            if air_density > 0.0 && b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
-                let speed = b.vel.len();
-                if speed > 0.0 {
-                    force += b.vel * (-0.5 * air_density * b.drag_coefficient * b.drag_area * speed);
+            // 指数大气（对流层尺度高度 8500 m）：高度越高空气越稀薄。
+            let rho_air = if atmosphere_enabled {
+                air_density * (-b.pos.y.max(0.0) / 8500.0).exp()
+            } else {
+                air_density
+            };
+            let v_air = b.vel - wind;
+            let r_eq = material::equivalent_radius(b.shape);
+            if rho_air > 0.0 {
+                if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
+                    let speed = v_air.len();
+                    if speed > 0.0 {
+                        force += v_air * (-0.5 * rho_air * b.drag_coefficient * b.drag_area * speed);
+                    }
+                }
+                // Stokes 线性粘滞阻力与球体自旋粘滞阻尼（低雷诺数解析解）
+                if air_viscosity > 0.0 {
+                    force += v_air * (-6.0 * std::f32::consts::PI * air_viscosity * r_eq);
+                    torque += b.ang_vel * (-8.0 * std::f32::consts::PI * air_viscosity * r_eq * r_eq * r_eq);
+                }
+                // 马格努斯效应：旋转球在气流中受 F = Cm·ρ·A·r·(ω × v_rel)
+                if magnus_enabled && magnus_coeff > 0.0 && b.magnus_factor > 0.0
+                    && b.drag_area > 0.0 && v_air.len_sq() > 0.0 && b.ang_vel.len_sq() > 0.0
+                {
+                    force += b.ang_vel.cross(v_air)
+                        * (magnus_coeff * b.magnus_factor * rho_air * b.drag_area * r_eq);
                 }
             }
             if fluid_density > 0.0 {
                 let vsub = submerged_volume(&b, fluid_level);
                 if vsub > 0.0 {
+                    let volume = b.shape.volume().max(1e-9);
+                    let frac = (vsub / volume).clamp(0.0, 1.0);
                     force += gravity * (-fluid_density * vsub);
+                    let v_rel = b.vel - fluid_flow;
+                    if b.drag_coefficient > 0.0 && b.drag_area > 0.0 {
+                        let speed = v_rel.len();
+                        if speed > 0.0 {
+                            force += v_rel * (-0.5 * fluid_density * b.drag_coefficient * b.drag_area * speed * frac);
+                        }
+                    }
+                    if fluid_viscosity > 0.0 {
+                        force += v_rel * (-6.0 * std::f32::consts::PI * fluid_viscosity * r_eq * frac);
+                        torque += b.ang_vel * (-8.0 * std::f32::consts::PI * fluid_viscosity * r_eq * r_eq * r_eq * frac);
+                    }
                 }
+            }
+            // 旋转参考系：科里奥利力 + 离心力
+            if frame_omega.len_sq() > 0.0 && b.mass > 0.0 {
+                let r = b.pos - frame_origin;
+                force += frame_omega.cross(b.vel) * (-2.0 * b.mass);
+                force += frame_omega.cross(frame_omega.cross(r)) * (-b.mass);
+            }
+            if force.len_sq() > 1e18 {
+                force = force.normalized() * 1e9;
+            }
+            if torque.len_sq() > 1e18 {
+                torque = torque.normalized() * 1e9;
             }
             if force.len_sq() > 0.0 {
                 self.bodies[i].force += force;
+            }
+            if torque.len_sq() > 0.0 {
+                self.bodies[i].torque += torque;
             }
         }
     }

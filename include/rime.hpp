@@ -129,6 +129,61 @@ public:
         return rime_world_point_query(w_, point.x, point.y, point.z, &out) != 0;
     }
 
+    /* 0.7.0: realistic physics fields, materials, spring joints */
+    void set_wind(const Vec3& v) { rime_world_set_wind(w_, v.x, v.y, v.z); }
+    Vec3 wind() const { float v[3]; rime_world_get_wind(w_, v); return {v[0], v[1], v[2]}; }
+    void set_air_viscosity(float v) { rime_world_set_air_viscosity(w_, v); }
+    float air_viscosity() const { return rime_world_get_air_viscosity(w_); }
+    void set_magnus_enabled(bool e) { rime_world_set_magnus_enabled(w_, e ? 1u : 0u); }
+    bool magnus_enabled() const { return rime_world_get_magnus_enabled(w_) != 0; }
+    void set_magnus_coefficient(float v) { rime_world_set_magnus_coefficient(w_, v); }
+    float magnus_coefficient() const { return rime_world_get_magnus_coefficient(w_); }
+    void set_atmosphere_enabled(bool e) { rime_world_set_atmosphere_enabled(w_, e ? 1u : 0u); }
+    bool atmosphere_enabled() const { return rime_world_get_atmosphere_enabled(w_) != 0; }
+    void set_fluid_viscosity(float v) { rime_world_set_fluid_viscosity(w_, v); }
+    float fluid_viscosity() const { return rime_world_get_fluid_viscosity(w_); }
+    void set_fluid_flow(const Vec3& v) { rime_world_set_fluid_flow(w_, v.x, v.y, v.z); }
+    Vec3 fluid_flow() const { float v[3]; rime_world_get_fluid_flow(w_, v); return {v[0], v[1], v[2]}; }
+    void set_added_mass_enabled(bool e) { rime_world_set_added_mass_enabled(w_, e ? 1u : 0u); }
+    bool added_mass_enabled() const { return rime_world_get_added_mass_enabled(w_) != 0; }
+    void set_frame_omega(const Vec3& v) { rime_world_set_frame_omega(w_, v.x, v.y, v.z); }
+    Vec3 frame_omega() const { float v[3]; rime_world_get_frame_omega(w_, v); return {v[0], v[1], v[2]}; }
+    void set_frame_origin(const Vec3& v) { rime_world_set_frame_origin(w_, v.x, v.y, v.z); }
+    Vec3 frame_origin() const { float v[3]; rime_world_get_frame_origin(w_, v); return {v[0], v[1], v[2]}; }
+    void set_fixed_substeps(uint32_t n) { rime_world_set_fixed_substeps(w_, n); }
+    uint32_t fixed_substeps() const { return rime_world_get_fixed_substeps(w_); }
+
+    bool set_material(uint32_t id, RimeMaterial preset) { return rime_body_set_material(w_, id, static_cast<uint32_t>(preset)) != 0; }
+    RimeMaterial material(uint32_t id) const { return static_cast<RimeMaterial>(rime_body_get_material(w_, id)); }
+    void set_restitution_threshold(uint32_t id, float v) { rime_body_set_restitution_threshold(w_, id, v); }
+    float restitution_threshold(uint32_t id) const { return rime_body_get_restitution_threshold(w_, id); }
+    void set_restitution_decay(uint32_t id, float v) { rime_body_set_restitution_decay(w_, id, v); }
+    float restitution_decay(uint32_t id) const { return rime_body_get_restitution_decay(w_, id); }
+    void set_stribeck_velocity(uint32_t id, float v) { rime_body_set_stribeck_velocity(w_, id, v); }
+    float stribeck_velocity(uint32_t id) const { return rime_body_get_stribeck_velocity(w_, id); }
+    void set_magnus_factor(uint32_t id, float v) { rime_body_set_magnus_factor(w_, id, v); }
+    float magnus_factor(uint32_t id) const { return rime_body_get_magnus_factor(w_, id); }
+
+    uint32_t add_spring_joint(uint32_t a, uint32_t b, const Vec3& local_a, const Vec3& local_b,
+                              float length, float stiffness, float damping,
+                              float hardening = 0.0f, float break_distance = 0.0f) {
+        return rime_world_add_spring_joint(w_, a, b, local_a.x, local_a.y, local_a.z,
+                                           local_b.x, local_b.y, local_b.z,
+                                           length, stiffness, damping, hardening, break_distance);
+    }
+    bool remove_spring_joint(uint32_t handle) { return rime_world_remove_spring_joint(w_, handle) != 0; }
+    uint32_t spring_count() const { return rime_world_spring_count(w_); }
+    std::vector<RimeSpringInfo> springs() const {
+        std::vector<RimeSpringInfo> out;
+        uint32_t n = rime_world_spring_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeSpringInfo info;
+            if (rime_world_get_spring_info(w_, i, &info)) out.push_back(info);
+        }
+        return out;
+    }
+
     uint32_t add_distance_joint(uint32_t a, uint32_t b, const Vec3& local_a, const Vec3& local_b,
                                 float length, float compliance = 0.0f, float damping = 0.0f) {
         return rime_world_add_distance_joint(w_, a, b, local_a.x, local_a.y, local_a.z,
