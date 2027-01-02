@@ -233,4 +233,50 @@ final class RimeNative {
     static native void setEmissivity(long world, int id, float eps);
     static native float getEmissivity(long world, int id);
     static native float getKineticEnergy(long world, int id);
+
+    // ============ 0.9.0 新增：胶囊体 / 刚性关节 / 扩展查询 / 事件 / 快照 ============
+
+    static native int abiVersion();
+
+    static native int addCapsule(long world, float radius, float halfHeight, float density,
+                                 float x, float y, float z, float qw, float qx, float qy, float qz, int kind);
+
+    static native int addFixedJoint(long world, int a, int b,
+                                    float lax, float lay, float laz, float lbx, float lby, float lbz);
+
+    static native int addBallSocketJoint(long world, int a, int b,
+                                         float lax, float lay, float laz, float lbx, float lby, float lbz);
+
+    static native boolean removeRigidJoint(long world, int handle);
+
+    static native int rigidJointCount(long world);
+
+    /** out5 = {body_a, body_b, kind, position_error, rotation_error} */
+    static native boolean rigidJointInfo(long world, int index, float[] out5);
+
+    /** out8cap 个 float，每命中 8 个 {handle,t,px,py,pz,nx,ny,nz}；返回命中数 */
+    static native int raycastAll(long world, float ox, float oy, float oz,
+                                 float dx, float dy, float dz, float maxT, float[] outHits, int cap);
+
+    static native int overlapSphere(long world, float x, float y, float z, float radius, int[] out, int cap);
+
+    static native int overlapAabb(long world, float minx, float miny, float minz,
+                                  float maxx, float maxy, float maxz, int[] out, int cap);
+
+    static native int eventInfoCount(long world);
+
+    /** out10 = {kind, body_a, body_b, nx,ny,nz, px,py,pz, normal_impulse} */
+    static native boolean eventInfo(long world, int index, float[] out10);
+
+    static native int snapshotSize(long world);
+
+    static native int snapshot(long world, byte[] buf);
+
+    static native boolean restore(long world, byte[] buf, int len);
+
+    static native void setFieldCutoff(long world, float cutoff);
+
+    static native float getFieldCutoff(long world);
+
+    static native boolean lastStepDtClamped(long world);
 }

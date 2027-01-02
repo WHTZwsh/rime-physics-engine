@@ -19,6 +19,10 @@ RIME_MATERIAL_TENNIS_BALL = 10
 RIME_MATERIAL_BOWLING_BALL = 11
 RIME_MATERIAL_CORK = 12
 
+RIME_EVENT_BEGIN = 0
+RIME_EVENT_END = 1
+RIME_ABI_VERSION = 9
+
 
 class RimeContact(ctypes.Structure):
     _fields_ = [
@@ -57,6 +61,61 @@ class RimeJointInfo(ctypes.Structure):
         ("length", ctypes.c_float),
         ("distance", ctypes.c_float),
     ]
+
+    def to_dict(self):
+        return {
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "length": self.length,
+            "distance": self.distance,
+        }
+
+
+
+
+class RimeRigidJointInfo(ctypes.Structure):
+    _fields_ = [
+        ("body_a", ctypes.c_uint32),
+        ("body_b", ctypes.c_uint32),
+        ("kind", ctypes.c_uint32),
+        ("position_error", ctypes.c_float),
+        ("rotation_error", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "kind": self.kind,
+            "position_error": self.position_error,
+            "rotation_error": self.rotation_error,
+        }
+
+
+class RimeEventInfo(ctypes.Structure):
+    _fields_ = [
+        ("kind", ctypes.c_uint32),
+        ("body_a", ctypes.c_uint32),
+        ("body_b", ctypes.c_uint32),
+        ("nx", ctypes.c_float),
+        ("ny", ctypes.c_float),
+        ("nz", ctypes.c_float),
+        ("px", ctypes.c_float),
+        ("py", ctypes.c_float),
+        ("pz", ctypes.c_float),
+        ("normal_impulse", ctypes.c_float),
+    ]
+
+    def to_dict(self):
+        return {
+            "kind": self.kind,
+            "body_a": self.body_a,
+            "body_b": self.body_b,
+            "normal": (self.nx, self.ny, self.nz),
+            "point": (self.px, self.py, self.pz),
+            "normal_impulse": self.normal_impulse,
+        }
+
 
     def to_dict(self):
         return {
@@ -160,6 +219,53 @@ def _find_library():
 
 _lib = None
 
+
+
+
+def _configure_v9(lib):
+    c_void_p = ctypes.c_void_p
+    c_float = ctypes.c_float
+    c_uint32 = ctypes.c_uint32
+    c_uint8 = ctypes.c_uint8
+    pf = ctypes.POINTER(c_float)
+    lib.rime_abi_version.restype = c_uint32
+    lib.rime_abi_version.argtypes = []
+    lib.rime_world_add_capsule.argtypes = [c_void_p, c_float, c_float, c_float,
+                                           c_float, c_float, c_float,
+                                           c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_capsule.restype = c_uint32
+    for fn_name in ("rime_world_add_fixed_joint", "rime_world_add_ball_socket_joint"):
+        fn = getattr(lib, fn_name)
+        fn.argtypes = [c_void_p, c_uint32, c_uint32] + [c_float] * 6
+        fn.restype = c_uint32
+    lib.rime_world_remove_rigid_joint.argtypes = [c_void_p, c_uint32]
+    lib.rime_world_remove_rigid_joint.restype = c_uint32
+    lib.rime_world_rigid_joint_count.argtypes = [c_void_p]
+    lib.rime_world_rigid_joint_count.restype = c_uint32
+    lib.rime_world_rigid_joint_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeRigidJointInfo)]
+    lib.rime_world_rigid_joint_info.restype = c_uint32
+    lib.rime_world_raycast_all.argtypes = [c_void_p] + [c_float] * 7 + [ctypes.POINTER(RimeRayHit), c_uint32]
+    lib.rime_world_raycast_all.restype = c_uint32
+    lib.rime_world_overlap_sphere.argtypes = [c_void_p, c_float, c_float, c_float, c_float, ctypes.POINTER(c_uint32), c_uint32]
+    lib.rime_world_overlap_sphere.restype = c_uint32
+    lib.rime_world_overlap_aabb.argtypes = [c_void_p] + [c_float] * 6 + [ctypes.POINTER(c_uint32), c_uint32]
+    lib.rime_world_overlap_aabb.restype = c_uint32
+    lib.rime_world_event_info_count.argtypes = [c_void_p]
+    lib.rime_world_event_info_count.restype = c_uint32
+    lib.rime_world_event_info.argtypes = [c_void_p, c_uint32, ctypes.POINTER(RimeEventInfo)]
+    lib.rime_world_event_info.restype = c_uint32
+    lib.rime_world_snapshot_size.argtypes = [c_void_p]
+    lib.rime_world_snapshot_size.restype = c_uint32
+    lib.rime_world_snapshot.argtypes = [c_void_p, ctypes.POINTER(c_uint8), c_uint32]
+    lib.rime_world_snapshot.restype = c_uint32
+    lib.rime_world_restore.argtypes = [c_void_p, ctypes.POINTER(c_uint8), c_uint32]
+    lib.rime_world_restore.restype = c_uint32
+    lib.rime_world_set_field_cutoff.argtypes = [c_void_p, c_float]
+    lib.rime_world_get_field_cutoff.argtypes = [c_void_p]
+    lib.rime_world_get_field_cutoff.restype = c_float
+    lib.rime_world_last_step_dt_clamped.argtypes = [c_void_p]
+    lib.rime_world_last_step_dt_clamped.restype = c_uint32
+    lib.rime_world_last_step_dt.argtypes = [c_void_p, pf]
 
 def _configure(lib):
     c_void_p = ctypes.c_void_p
@@ -363,6 +469,7 @@ def load_library(path=None):
         return _lib
     lib = ctypes.CDLL(path or _find_library())
     _configure(lib)
+    _configure_v9(lib)
     if path is None:
         _lib = lib
     return lib
@@ -653,6 +760,86 @@ class World:
 
     def joints(self):
         return [self.get_joint_info(i) for i in range(self.joint_count())]
+
+    # 0.9.0: 胶囊体、刚性关节、扩展查询、事件流与快照
+    def add_capsule(self, radius, half_height, density, x, y, z,
+                    quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_DYNAMIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_capsule(self._p(), radius, half_height, density,
+                                                x, y, z, qw, qx, qy, qz, kind)
+
+    def add_fixed_joint(self, a, b, local_a=(0.0, 0.0, 0.0), local_b=(0.0, 0.0, 0.0)):
+        return self._lib.rime_world_add_fixed_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2])
+
+    def add_ball_socket_joint(self, a, b, local_a=(0.0, 0.0, 0.0), local_b=(0.0, 0.0, 0.0)):
+        return self._lib.rime_world_add_ball_socket_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2])
+
+    def remove_rigid_joint(self, handle):
+        return bool(self._lib.rime_world_remove_rigid_joint(self._p(), handle))
+
+    def rigid_joint_count(self):
+        return self._lib.rime_world_rigid_joint_count(self._p())
+
+    def get_rigid_joint_info(self, index):
+        info = RimeRigidJointInfo()
+        ok = self._lib.rime_world_rigid_joint_info(self._p(), index, ctypes.byref(info))
+        return info.to_dict() if ok else None
+
+    def rigid_joints(self):
+        return [self.get_rigid_joint_info(i) for i in range(self.rigid_joint_count())]
+
+    def raycast_all(self, origin, direction, max_t, cap=32):
+        hits = (RimeRayHit * cap)()
+        n = self._lib.rime_world_raycast_all(self._p(), origin[0], origin[1], origin[2],
+                                             direction[0], direction[1], direction[2],
+                                             max_t, hits, cap)
+        return [hits[k].to_dict() for k in range(n)]
+
+    def overlap_sphere(self, x, y, z, radius, cap=64):
+        out = (ctypes.c_uint32 * cap)()
+        n = self._lib.rime_world_overlap_sphere(self._p(), x, y, z, radius, out, cap)
+        return [out[k] for k in range(n)]
+
+    def overlap_aabb(self, lo, hi, cap=64):
+        out = (ctypes.c_uint32 * cap)()
+        n = self._lib.rime_world_overlap_aabb(self._p(), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], out, cap)
+        return [out[k] for k in range(n)]
+
+    def event_info_count(self):
+        return self._lib.rime_world_event_info_count(self._p())
+
+    def get_event_info(self, index):
+        e = RimeEventInfo()
+        ok = self._lib.rime_world_event_info(self._p(), index, ctypes.byref(e))
+        return e.to_dict() if ok else None
+
+    def event_infos(self):
+        return [self.get_event_info(i) for i in range(self.event_info_count())]
+
+    def snapshot(self):
+        size = self._lib.rime_world_snapshot_size(self._p())
+        buf = (ctypes.c_uint8 * size)()
+        written = self._lib.rime_world_snapshot(self._p(), buf, size)
+        if written != size:
+            raise RuntimeError("snapshot size mismatch")
+        return bytes(buf)
+
+    def restore(self, data):
+        buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        return bool(self._lib.rime_world_restore(self._p(), buf, len(data)))
+
+    def set_field_cutoff(self, cutoff):
+        self._lib.rime_world_set_field_cutoff(self._p(), cutoff)
+
+    def field_cutoff(self):
+        return self._lib.rime_world_get_field_cutoff(self._p())
+
+    def last_step_dt_clamped(self):
+        return bool(self._lib.rime_world_last_step_dt_clamped(self._p()))
 
     # 0.7.0: 真实物理场、材料库与弹簧关节
     def _world_vec(self, fn):

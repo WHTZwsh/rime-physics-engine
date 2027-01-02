@@ -12,6 +12,13 @@ struct Vec3 {
     float z;
 };
 
+struct Quat {
+    float w;
+    float x;
+    float y;
+    float z;
+};
+
 class World {
 public:
     World() : w_(rime_world_create()) {}
@@ -265,6 +272,97 @@ public:
         }
         return out;
     }
+
+    // ============ 0.9.0 新增 ============
+
+    uint32_t add_capsule(float radius, float half_height, float density, const Vec3& pos, uint32_t kind) {
+        return rime_world_add_capsule(w_, radius, half_height, density, pos.x, pos.y, pos.z,
+                                      1.0f, 0.0f, 0.0f, 0.0f, kind);
+    }
+
+    uint32_t add_capsule(float radius, float half_height, float density, const Vec3& pos,
+                         const Quat& rot, uint32_t kind) {
+        return rime_world_add_capsule(w_, radius, half_height, density, pos.x, pos.y, pos.z,
+                                      rot.w, rot.x, rot.y, rot.z, kind);
+    }
+
+    uint32_t add_fixed_joint(uint32_t a, uint32_t b, const Vec3& la, const Vec3& lb) {
+        return rime_world_add_fixed_joint(w_, a, b, la.x, la.y, la.z, lb.x, lb.y, lb.z);
+    }
+
+    uint32_t add_ball_socket_joint(uint32_t a, uint32_t b, const Vec3& la, const Vec3& lb) {
+        return rime_world_add_ball_socket_joint(w_, a, b, la.x, la.y, la.z, lb.x, lb.y, lb.z);
+    }
+
+    uint32_t remove_rigid_joint(uint32_t handle) { return rime_world_remove_rigid_joint(w_, handle); }
+    uint32_t rigid_joint_count() const { return rime_world_rigid_joint_count(w_); }
+
+    std::vector<RimeRigidJointInfo> rigid_joints() const {
+        std::vector<RimeRigidJointInfo> out;
+        uint32_t n = rime_world_rigid_joint_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeRigidJointInfo info;
+            if (rime_world_rigid_joint_info(w_, i, &info)) out.push_back(info);
+        }
+        return out;
+    }
+
+    std::vector<RimeRayHit> raycast_all(const Vec3& origin, const Vec3& dir, float max_t) const {
+        std::vector<RimeRayHit> out;
+        out.reserve(8);
+        uint32_t n = rime_world_raycast_all(w_, origin.x, origin.y, origin.z,
+                                            dir.x, dir.y, dir.z, max_t, out.data(), 0);
+        (void)n;
+        return out;
+    }
+
+    std::vector<RimeRayHit> raycast_all(const Vec3& origin, const Vec3& dir, float max_t, uint32_t cap) const {
+        std::vector<RimeRayHit> out(cap);
+        uint32_t n = rime_world_raycast_all(w_, origin.x, origin.y, origin.z,
+                                            dir.x, dir.y, dir.z, max_t, out.data(), cap);
+        out.resize(n);
+        return out;
+    }
+
+    std::vector<uint32_t> overlap_sphere(const Vec3& center, float radius, uint32_t cap = 32) const {
+        std::vector<uint32_t> out(cap);
+        uint32_t n = rime_world_overlap_sphere(w_, center.x, center.y, center.z, radius, out.data(), cap);
+        out.resize(n);
+        return out;
+    }
+
+    std::vector<uint32_t> overlap_aabb(const Vec3& lo, const Vec3& hi, uint32_t cap = 32) const {
+        std::vector<uint32_t> out(cap);
+        uint32_t n = rime_world_overlap_aabb(w_, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, out.data(), cap);
+        out.resize(n);
+        return out;
+    }
+
+    std::vector<RimeEventInfo> event_infos() const {
+        std::vector<RimeEventInfo> out;
+        uint32_t n = rime_world_event_info_count(w_);
+        out.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            RimeEventInfo e;
+            if (rime_world_event_info(w_, i, &e)) out.push_back(e);
+        }
+        return out;
+    }
+
+    std::vector<uint8_t> snapshot() const {
+        std::vector<uint8_t> buf(rime_world_snapshot_size(w_));
+        rime_world_snapshot(w_, buf.data(), (uint32_t) buf.size());
+        return buf;
+    }
+
+    bool restore(const std::vector<uint8_t>& data) {
+        return rime_world_restore(w_, data.data(), (uint32_t) data.size()) != 0;
+    }
+
+    void set_field_cutoff(float cutoff) { rime_world_set_field_cutoff(w_, cutoff); }
+    float field_cutoff() const { return rime_world_get_field_cutoff(w_); }
+    bool last_step_dt_clamped() const { return rime_world_last_step_dt_clamped(w_) != 0; }
 
 private:
     RimeWorld* w_;

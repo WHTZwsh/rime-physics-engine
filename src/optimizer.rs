@@ -55,6 +55,7 @@ pub fn characteristic_radius(b: &Body) -> f32 {
     match b.shape {
         Shape::Sphere { radius } => radius.abs(),
         Shape::Box { half } => half.abs().len(),
+        Shape::Capsule { radius, half_height } => (radius.abs() + half_height.abs()).max(radius.abs()),
     }
 }
 

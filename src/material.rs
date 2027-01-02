@@ -86,6 +86,11 @@ pub fn projected_area(shape: Shape) -> f32 {
             let h = half.abs();
             (h.x * h.y + h.y * h.z + h.z * h.x) * (4.0 / 3.0)
         }
+        // 胶囊：以圆柱段最大截面 + 两帽截面近似（沿轴向投影最大值）。
+        Shape::Capsule { radius, half_height } => {
+            let r = radius.abs();
+            std::f32::consts::PI * r * r * (1.0 + 4.0 * half_height.abs().max(0.0) / (3.0 * r.max(1e-6)))
+        }
     }
 }
 

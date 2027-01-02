@@ -6,7 +6,7 @@ use crate::optimizer;
 use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.8.0\0";
+static VERSION: &[u8] = b"0.9.0\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -60,11 +60,22 @@ pub extern "C" fn rime_world_create() -> *mut World {
     Box::into_raw(Box::new(World::new()))
 }
 
+/// FFI 边界守卫：Rust panic 不允许跨越 C ABI（unwind 跨界是未定义行为），
+/// 关键驱动入口统一 catch_unwind 并回退默认值，保证宿主进程不会被引擎内部异常终止。
+fn guarded<R: Default>(f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => v,
+        Err(_) => R::default(),
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rime_world_destroy(w: *mut World) {
-    if !w.is_null() {
-        drop(Box::from_raw(w));
-    }
+    guarded(|| {
+        if !w.is_null() {
+            drop(Box::from_raw(w));
+        }
+    })
 }
 
 #[no_mangle]
@@ -198,9 +209,11 @@ pub unsafe extern "C" fn rime_world_get_air_density(w: *mut World) -> f32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn rime_world_step(w: *mut World, dt: f32) {
-    if let Some(wd) = world(w) {
-        wd.step(dt);
-    }
+    guarded(|| {
+        if let Some(wd) = world(w) {
+            wd.step(dt);
+        }
+    })
 }
 
 #[no_mangle]
@@ -1087,4 +1100,337 @@ pub unsafe extern "C" fn rime_body_get_emissivity(w: *mut World, id: u32) -> f32
 #[no_mangle]
 pub unsafe extern "C" fn rime_body_kinetic_energy(w: *mut World, id: u32) -> f32 {
     body_mut(w, id).map_or(0.0, |b| optimizer::kinetic_energy(b))
+}
+
+// ============ v0.9.0 新增：胶囊体 / 刚性关节 / 扩展查询 / 事件 / 快照 ============
+
+/// 引擎 C ABI 版本号：0.9.x 返回 9。小版本内保持向后兼容。
+#[no_mangle]
+pub extern "C" fn rime_abi_version() -> u32 {
+    9
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_capsule(
+    w: *mut World,
+    radius: f32,
+    half_height: f32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_capsule(
+            radius,
+            half_height,
+            density,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_fixed_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_fixed_joint(a, b, Vec3::new(lax, lay, laz), Vec3::new(lbx, lby, lbz)),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_ball_socket_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_ball_socket_joint(a, b, Vec3::new(lax, lay, laz), Vec3::new(lbx, lby, lbz)),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_rigid_joint(w: *mut World, handle: u32) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.remove_rigid_joint(handle) as u32,
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_rigid_joint_count(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.rigid_joint_count() as u32).unwrap_or(0))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CRigidJointInfo {
+    pub body_a: u32,
+    pub body_b: u32,
+    pub kind: u32,
+    pub position_error: f32,
+    pub rotation_error: f32,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_rigid_joint_info(w: *mut World, i: u32, out: *mut CRigidJointInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    guarded(|| match world(w).and_then(|wd| wd.rigid_joint_info(i as usize)) {
+        Some(info) => {
+            *out = CRigidJointInfo {
+                body_a: info.body_a,
+                body_b: info.body_b,
+                kind: info.kind,
+                position_error: info.position_error,
+                rotation_error: info.rotation_error,
+            };
+            1
+        }
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_raycast_all(
+    w: *mut World,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    max_t: f32,
+    out: *mut CRayHit,
+    cap: u32,
+) -> u32 {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    guarded(|| {
+        match world(w) {
+            Some(wd) => {
+                let mut hits: Vec<crate::world::RayHit> = Vec::with_capacity(cap as usize);
+                let n = wd.raycast_all(Vec3::new(ox, oy, oz), Vec3::new(dx, dy, dz), max_t, &mut hits);
+                let n = (n as usize).min(cap as usize);
+                for (k, hit) in hits.iter().take(n).enumerate() {
+                    *out.add(k) = CRayHit {
+                        handle: hit.handle,
+                        t: hit.t,
+                        px: hit.point.x,
+                        py: hit.point.y,
+                        pz: hit.point.z,
+                        nx: hit.normal.x,
+                        ny: hit.normal.y,
+                        nz: hit.normal.z,
+                    };
+                }
+                n as u32
+            }
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_overlap_sphere(
+    w: *mut World,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    out: *mut u32,
+    cap: u32,
+) -> u32 {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    guarded(|| match world(w) {
+        Some(wd) => {
+            let mut handles: Vec<u32> = Vec::with_capacity(cap as usize);
+            let n = wd.overlap_sphere(Vec3::new(x, y, z), radius, &mut handles);
+            let n = (n as usize).min(cap as usize);
+            for (k, h) in handles.iter().take(n).enumerate() {
+                *out.add(k) = *h;
+            }
+            n as u32
+        }
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_overlap_aabb(
+    w: *mut World,
+    minx: f32,
+    miny: f32,
+    minz: f32,
+    maxx: f32,
+    maxy: f32,
+    maxz: f32,
+    out: *mut u32,
+    cap: u32,
+) -> u32 {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    guarded(|| match world(w) {
+        Some(wd) => {
+            let mut handles: Vec<u32> = Vec::with_capacity(cap as usize);
+            let n = wd.overlap_aabb(
+                Vec3::new(minx, miny, minz),
+                Vec3::new(maxx, maxy, maxz),
+                &mut handles,
+            );
+            let n = (n as usize).min(cap as usize);
+            for (k, h) in handles.iter().take(n).enumerate() {
+                *out.add(k) = *h;
+            }
+            n as u32
+        }
+        None => 0,
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CEventInfo {
+    pub kind: u32,
+    pub body_a: u32,
+    pub body_b: u32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+    pub px: f32,
+    pub py: f32,
+    pub pz: f32,
+    pub normal_impulse: f32,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_event_info_count(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.event_info_count() as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_event_info(w: *mut World, i: u32, out: *mut CEventInfo) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    guarded(|| match world(w).and_then(|wd| wd.event_info(i as usize)) {
+        Some(e) => {
+            *out = CEventInfo {
+                kind: e.kind,
+                body_a: e.body_a,
+                body_b: e.body_b,
+                nx: e.nx,
+                ny: e.ny,
+                nz: e.nz,
+                px: e.px,
+                py: e.py,
+                pz: e.pz,
+                normal_impulse: e.normal_impulse,
+            };
+            1
+        }
+        None => 0,
+    })
+}
+
+/// 快照所需字节数。
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_snapshot_size(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.snapshot().len() as u32).unwrap_or(0))
+}
+
+/// 把世界快照写入 buf；容量不足时返回 0（可用 snapshot_size 预查）。
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_snapshot(w: *mut World, buf: *mut u8, cap: u32) -> u32 {
+    if buf.is_null() || cap == 0 {
+        return 0;
+    }
+    guarded(|| match world(w) {
+        Some(wd) => {
+            let data = wd.snapshot();
+            if data.len() as u32 > cap {
+                return 0u32;
+            }
+            std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+            data.len() as u32
+        }
+        None => 0,
+    })
+}
+
+/// 从字节流恢复世界；格式不符或截断返回 0 且不破坏现有状态。
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_restore(w: *mut World, buf: *const u8, len: u32) -> u32 {
+    if buf.is_null() || len == 0 {
+        return 0;
+    }
+    guarded(|| match world(w) {
+        Some(wd) => {
+            let data = std::slice::from_raw_parts(buf, len as usize);
+            wd.restore(data) as u32
+        }
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_field_cutoff(w: *mut World, cutoff: f32) {
+    guarded(|| {
+        if let Some(wd) = world(w) {
+            wd.field_cutoff = if cutoff.is_finite() && cutoff > 0.0 { cutoff } else { 0.0 };
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_get_field_cutoff(w: *mut World, out: *mut f32) {
+    guarded(|| {
+        if let (Some(wd), false) = (world(w), out.is_null()) {
+            *out = wd.field_cutoff;
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_last_step_dt_clamped(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.last_step_dt_clamped as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_last_step_dt(w: *mut World, out: *mut f32) {
+    guarded(|| {
+        if let (Some(wd), false) = (world(w), out.is_null()) {
+            *out = wd.last_step_dt;
+        }
+    })
 }

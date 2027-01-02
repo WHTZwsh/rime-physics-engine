@@ -9,8 +9,11 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 8
+#define RIME_VERSION_MINOR 9
 #define RIME_VERSION_PATCH 0
+
+/* C ABI 版本：0.9.x = 9。同一 ABI 版本内导出函数保持向后兼容。 */
+#define RIME_ABI_VERSION 9
 
 typedef enum RimeBodyKind {
     RIME_DYNAMIC = 0,
@@ -176,6 +179,81 @@ void rime_body_get_aabb(RimeWorld* world, uint32_t id, float* out6);
 uint32_t rime_world_raycast(RimeWorld* world, float ox, float oy, float oz,
     float dx, float dy, float dz, float max_t, RimeRayHit* out);
 uint32_t rime_world_point_query(RimeWorld* world, float x, float y, float z, RimePointHit* out);
+
+/* ============ 0.9.0 新增：胶囊体 / 刚性关节 / 扩展查询 / 事件 / 快照 ============ */
+
+/* 胶囊体：沿局部 Y 轴，radius 为截面半径，half_height 为圆柱段半长 */
+uint32_t rime_world_add_capsule(RimeWorld* world, float radius, float half_height, float density,
+                                float px, float py, float pz,
+                                float qw, float qx, float qy, float qz, uint32_t kind);
+
+/* 刚性关节：0 = Fixed（锁定相对位姿），1 = BallSocket（锚点对齐，自由旋转） */
+uint32_t rime_world_add_fixed_joint(RimeWorld* world, uint32_t a, uint32_t b,
+                                    float lax, float lay, float laz,
+                                    float lbx, float lby, float lbz);
+uint32_t rime_world_add_ball_socket_joint(RimeWorld* world, uint32_t a, uint32_t b,
+                                          float lax, float lay, float laz,
+                                          float lbx, float lby, float lbz);
+uint32_t rime_world_remove_rigid_joint(RimeWorld* world, uint32_t handle);
+uint32_t rime_world_rigid_joint_count(RimeWorld* world);
+
+typedef struct RimeRigidJointInfo {
+    uint32_t body_a;
+    uint32_t body_b;
+    uint32_t kind; /* 0 = fixed, 1 = ball socket */
+    float position_error;
+    float rotation_error;
+} RimeRigidJointInfo;
+
+uint32_t rime_world_rigid_joint_info(RimeWorld* world, uint32_t i, RimeRigidJointInfo* out);
+
+/* 多命中射线：返回写入 out 的数量（不超过 cap），按距离升序 */
+uint32_t rime_world_raycast_all(RimeWorld* world, float ox, float oy, float oz,
+                                float dx, float dy, float dz, float max_t,
+                                RimeRayHit* out, uint32_t cap);
+
+/* 重叠查询：返回写入 out 的刚体句柄数 */
+uint32_t rime_world_overlap_sphere(RimeWorld* world, float x, float y, float z, float radius,
+                                   uint32_t* out, uint32_t cap);
+uint32_t rime_world_overlap_aabb(RimeWorld* world, float minx, float miny, float minz,
+                                 float maxx, float maxy, float maxz,
+                                 uint32_t* out, uint32_t cap);
+
+/* 碰撞事件流：kind 0 = begin（含接触几何），1 = end（仅刚体对） */
+#define RIME_EVENT_BEGIN 0
+#define RIME_EVENT_END 1
+
+typedef struct RimeEventInfo {
+    uint32_t kind;
+    uint32_t body_a;
+    uint32_t body_b;
+    float nx;
+    float ny;
+    float nz;
+    float px;
+    float py;
+    float pz;
+    float normal_impulse;
+} RimeEventInfo;
+
+uint32_t rime_world_event_info_count(RimeWorld* world);
+uint32_t rime_world_event_info(RimeWorld* world, uint32_t i, RimeEventInfo* out);
+
+/* 世界快照：完整序列化刚体/关节/弹簧/参数，用于回滚、回放与存档 */
+uint32_t rime_world_snapshot_size(RimeWorld* world);
+uint32_t rime_world_snapshot(RimeWorld* world, uint8_t* buf, uint32_t cap);
+uint32_t rime_world_restore(RimeWorld* world, const uint8_t* buf, uint32_t len);
+
+/* 牛顿引力 / 库仑力的作用距离截断（>0 生效，0 不截断） */
+void rime_world_set_field_cutoff(RimeWorld* world, float cutoff);
+float rime_world_get_field_cutoff(RimeWorld* world);
+
+/* 上一次 step 的 dt 钳制诊断 */
+uint32_t rime_world_last_step_dt_clamped(RimeWorld* world);
+void rime_world_last_step_dt(RimeWorld* world, float* out);
+
+/* C ABI 版本查询 */
+uint32_t rime_abi_version(void);
 
 /* 0.7.0: 真实物理场、空气动力学、流体粘滞、旋转参考系、材料库与弹簧关节 */
 typedef struct RimeSpringInfo {

@@ -116,6 +116,55 @@ public final class RimeDemo {
                 }
             }
         }
+
+        // ============ 0.9.0 新能力验证 ============
+        try (RimeWorld w = new RimeWorld()) {
+            if (w.abiVersion() != 9) {
+                throw new AssertionError("abi version mismatch");
+            }
+            if (!RimeWorld.version().startsWith("0.9")) {
+                throw new AssertionError("version should be 0.9.x: " + RimeWorld.version());
+            }
+            w.addBox(20f, 0.5f, 20f, 1000f, 0f, -0.5f, 0f, RimeWorld.STATIC);
+            // 锚点初始对齐（避免给关节注入持续的位置/角度应力）
+            int cap = w.addCapsule(0.3f, 0.4f, 8f, 0f, 2.0f, 0f, RimeWorld.DYNAMIC);
+            int other = w.addBox(0.2f, 0.2f, 0.2f, 8f, 0f, 2.9f, 0f, RimeWorld.DYNAMIC);
+            if (cap == 0 || other == 0) throw new AssertionError("addCapsule failed");
+            int fj = w.addFixedJoint(cap, other, 0f, 0.5f, 0f, 0f, -0.4f, 0f);
+            // 球窝关节连接独立的一对刚体（同一刚体挂多个应力关节会互相拉扯）
+            int pend = w.addCapsule(0.2f, 0.25f, 8f, -1.2f, 2.5f, 0f, RimeWorld.DYNAMIC);
+            int bs = w.addBallSocketJoint(pend, other, 0.9f, 0f, 0f, -0.9f, 0f, 0f);
+            if (fj == 0 || bs == 0 || pend == 0) throw new AssertionError("add joint failed");
+            if (w.rigidJointCount() != 2) throw new AssertionError("rigid joint count");
+            float[] ji = w.rigidJointInfo(0);
+            if (ji == null || ji[2] != 0f) throw new AssertionError("fixed joint info");
+            for (int i = 0; i < 120; ++i) w.step(1f / 60f);
+            ji = w.rigidJointInfo(0);
+            if (!(ji[3] < 0.05f && ji[4] < 0.06f)) {
+                throw new AssertionError("fixed joint drift " + ji[3] + " / " + ji[4]);
+            }
+            float[] hits = w.raycastAll(-5f, 0f, 0f, 1f, 0f, 0f, 100f, 8);
+            if (hits.length < 8) throw new AssertionError("raycast_all expected at least 1 hit");
+            int[] near = w.overlapSphere(0f, 1.2f, 0f, 1.2f, 8);
+            if (near.length < 1) throw new AssertionError("overlap_sphere");
+            int[] box = w.overlapAabb(-1f, -1f, -1f, 3f, 3f, 3f, 8);
+            if (box.length < 1) throw new AssertionError("overlap_aabb");
+            byte[] snap = w.snapshot();
+            if (snap.length < 300) throw new AssertionError("snapshot size " + snap.length);
+            try (RimeWorld w2 = new RimeWorld()) {
+                if (!w2.restore(snap)) throw new AssertionError("restore failed");
+                if (w2.rigidJointCount() != 2 || w2.bodyCount() != w.bodyCount()) {
+                    throw new AssertionError("restore state mismatch");
+                }
+                for (int i = 0; i < 60; ++i) w2.step(1f / 60f);
+            }
+            w.setFieldCutoff(25f);
+            if (w.getFieldCutoff() != 25f) throw new AssertionError("field cutoff");
+            w.removeRigidJoint(bs);
+            if (w.rigidJointCount() != 1) throw new AssertionError("remove rigid joint");
+            System.out.printf("capsule+joint drift pos=%.4f rot=%.4f, raycast t=%.3f, snapshot=%d bytes%n",
+                    ji[3], ji[4], hits[1], snap.length);
+        }
         System.out.println("java binding OK");
     }
 }

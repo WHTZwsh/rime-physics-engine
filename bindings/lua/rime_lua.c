@@ -1,5 +1,6 @@
 #include <lua.h>
 #include <lauxlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "rime.h"
 
@@ -170,6 +171,178 @@ static int l_add_box(lua_State* L) {
         (float)luaL_optnumber(L, 12, 0.0),
         (uint32_t)luaL_optinteger(L, 13, RIME_DYNAMIC));
     lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_capsule(lua_State* L) {
+    uint32_t id = rime_world_add_capsule(
+        check_world(L)->w,
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_optnumber(L, 8, 1.0),
+        (float)luaL_optnumber(L, 9, 0.0),
+        (float)luaL_optnumber(L, 10, 0.0),
+        (float)luaL_optnumber(L, 11, 0.0),
+        (uint32_t)luaL_optinteger(L, 12, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_fixed_joint(lua_State* L) {
+    uint32_t id = rime_world_add_fixed_joint(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_optnumber(L, 4, 0.0),
+        (float)luaL_optnumber(L, 5, 0.0),
+        (float)luaL_optnumber(L, 6, 0.0),
+        (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0),
+        (float)luaL_optnumber(L, 9, 0.0));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_ball_socket_joint(lua_State* L) {
+    uint32_t id = rime_world_add_ball_socket_joint(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_optnumber(L, 4, 0.0),
+        (float)luaL_optnumber(L, 5, 0.0),
+        (float)luaL_optnumber(L, 6, 0.0),
+        (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0),
+        (float)luaL_optnumber(L, 9, 0.0));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_remove_rigid_joint(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_rigid_joint(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_rigid_joint_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_rigid_joint_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_raycast_all(lua_State* L) {
+    uint32_t cap = (uint32_t)luaL_optinteger(L, 9, 16);
+    if (cap == 0 || cap > 256) cap = 16;
+    RimeRayHit* hits = (RimeRayHit*)calloc(cap, sizeof(RimeRayHit));
+    if (!hits) {
+        lua_pushnil(L);
+        return 1;
+    }
+    uint32_t n = rime_world_raycast_all(check_world(L)->w,
+        (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8), hits, cap);
+    lua_newtable(L);
+    for (uint32_t k = 0; k < n; ++k) {
+        lua_newtable(L);
+        lua_pushinteger(L, (lua_Integer)hits[k].handle);
+        lua_setfield(L, -2, "handle");
+        lua_pushnumber(L, (lua_Number)hits[k].t);
+        lua_setfield(L, -2, "t");
+        lua_pushnumber(L, (lua_Number)hits[k].px);
+        lua_setfield(L, -2, "px");
+        lua_pushnumber(L, (lua_Number)hits[k].py);
+        lua_setfield(L, -2, "py");
+        lua_pushnumber(L, (lua_Number)hits[k].pz);
+        lua_setfield(L, -2, "pz");
+        lua_pushnumber(L, (lua_Number)hits[k].nx);
+        lua_setfield(L, -2, "nx");
+        lua_pushnumber(L, (lua_Number)hits[k].ny);
+        lua_setfield(L, -2, "ny");
+        lua_pushnumber(L, (lua_Number)hits[k].nz);
+        lua_setfield(L, -2, "nz");
+        lua_rawseti(L, -2, (lua_Integer)(k + 1));
+    }
+    free(hits);
+    return 1;
+}
+
+static int l_overlap_sphere(lua_State* L) {
+    uint32_t cap = (uint32_t)luaL_optinteger(L, 6, 16);
+    if (cap == 0 || cap > 256) cap = 16;
+    uint32_t* ids = (uint32_t*)calloc(cap, sizeof(uint32_t));
+    if (!ids) {
+        lua_pushnil(L);
+        return 1;
+    }
+    uint32_t n = rime_world_overlap_sphere(check_world(L)->w,
+        (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5), ids, cap);
+    lua_newtable(L);
+    for (uint32_t k = 0; k < n; ++k) {
+        lua_pushinteger(L, (lua_Integer)ids[k]);
+        lua_rawseti(L, -2, (lua_Integer)(k + 1));
+    }
+    free(ids);
+    return 1;
+}
+
+static int l_event_info_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_event_info_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_event_info(lua_State* L) {
+    RimeEventInfo e;
+    if (!rime_world_event_info(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2), &e)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushinteger(L, (lua_Integer)e.kind);
+    lua_setfield(L, -2, "kind");
+    lua_pushinteger(L, (lua_Integer)e.body_a);
+    lua_setfield(L, -2, "body_a");
+    lua_pushinteger(L, (lua_Integer)e.body_b);
+    lua_setfield(L, -2, "body_b");
+    lua_pushnumber(L, (lua_Number)e.normal_impulse);
+    lua_setfield(L, -2, "normal_impulse");
+    return 1;
+}
+
+static int l_snapshot(lua_State* L) {
+    uint32_t size = rime_world_snapshot_size(check_world(L)->w);
+    if (size == 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    uint8_t* buf = (uint8_t*)malloc(size);
+    if (!buf) {
+        lua_pushnil(L);
+        return 1;
+    }
+    uint32_t written = rime_world_snapshot(check_world(L)->w, buf, size);
+    if (written != size) {
+        free(buf);
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (const char*)buf, size);
+    free(buf);
+    return 1;
+}
+
+static int l_restore(lua_State* L) {
+    size_t len = 0;
+    const char* data = luaL_checklstring(L, 2, &len);
+    lua_pushboolean(L, rime_world_restore(check_world(L)->w, (const uint8_t*)data, (uint32_t)len) != 0);
+    return 1;
+}
+
+static int l_abi_version(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_abi_version());
     return 1;
 }
 
@@ -714,6 +887,17 @@ static const luaL_Reg world_methods[] = {
     {"step", l_step},
     {"add_sphere", l_add_sphere},
     {"add_box", l_add_box},
+    {"add_capsule", l_add_capsule},
+    {"add_fixed_joint", l_add_fixed_joint},
+    {"add_ball_socket_joint", l_add_ball_socket_joint},
+    {"remove_rigid_joint", l_remove_rigid_joint},
+    {"rigid_joint_count", l_rigid_joint_count},
+    {"raycast_all", l_raycast_all},
+    {"overlap_sphere", l_overlap_sphere},
+    {"event_info_count", l_event_info_count},
+    {"event_info", l_event_info},
+    {"snapshot", l_snapshot},
+    {"restore", l_restore},
     {"remove_body", l_remove_body},
     {"exists", l_exists},
     {"body_count", l_body_count},
@@ -845,6 +1029,8 @@ int luaopen_rime(lua_State* L) {
     lua_newtable(L);
     lua_pushcfunction(L, l_version);
     lua_setfield(L, -2, "version");
+    lua_pushcfunction(L, l_abi_version);
+    lua_setfield(L, -2, "abi_version");
     lua_pushcfunction(L, l_new_world);
     lua_setfield(L, -2, "new_world");
     {

@@ -318,6 +318,22 @@ impl Quat {
         Quat { w: c, x: axis.x * (s / l), y: axis.y * (s / l), z: axis.z * (s / l) }
     }
 
+    /// 转轴角：(轴, 弧度角 ∈ [0, 2π))。w<0 时先翻转到等价表示保证角度 ≤ π。
+    pub fn to_axis_angle(self) -> (Vec3, f32) {
+        let mut q = self.normalize();
+        if q.w < 0.0 {
+            q = Quat::new(-q.w, -q.x, -q.y, -q.z);
+        }
+        let w = q.w.clamp(-1.0, 1.0);
+        let angle = 2.0 * w.acos();
+        let s = (1.0 - w * w).sqrt();
+        if s <= 1e-7 {
+            (Vec3::new(1.0, 0.0, 0.0), 0.0)
+        } else {
+            (Vec3::new(q.x / s, q.y / s, q.z / s), angle)
+        }
+    }
+
     #[inline]
     pub fn normalize(self) -> Quat {
         let l = (self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z).sqrt();

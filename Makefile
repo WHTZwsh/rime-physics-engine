@@ -27,6 +27,7 @@ core:
 
 test: test-rust c cpp python java
 	./build/bin/bounce
+	./build/bin/capsule_demo
 	./build/bin/demo_cpp
 
 test-rust:
@@ -35,6 +36,7 @@ test-rust:
 c: core
 	$(CC) -O2 -Wall -Wextra -Iinclude examples/c/bounce.c -Lbuild/lib -lrime -lm -Wl,-rpath,'$(RPATH_ORIGIN)/../lib' -o build/bin/bounce
 	$(CC) -O2 -Wall -Wextra -Iinclude examples/c/bench.c -Lbuild/lib -lrime -lm -Wl,-rpath,'$(RPATH_ORIGIN)/../lib' -o build/bin/bench
+	$(CC) -O2 -Wall -Wextra -Iinclude examples/c/capsule_demo.c -Lbuild/lib -lrime -lm -Wl,-rpath,'$(RPATH_ORIGIN)/../lib' -o build/bin/capsule_demo
 
 bench: c
 	./build/bin/bench

@@ -11,7 +11,65 @@ pub fn sweep_sphere(pos: Vec3, radius: f32, disp: Vec3, target: &Body) -> Option
     match target.shape {
         Shape::Sphere { radius: br } => sweep_sphere_sphere(pos, radius, disp, target.pos, br),
         Shape::Box { half } => sweep_sphere_box(pos, radius, disp, target.pos, target.rot, half),
+        Shape::Capsule { radius: br, half_height } => {
+            sweep_sphere_capsule(pos, radius, disp, target.pos, target.rot, br, half_height)
+        }
     }
+}
+
+/// 胶囊有符号距离（局部坐标）：到轴线段的距离减去半径。
+pub(crate) fn capsule_sdf_local(q: Vec3, half_height: f32, radius: f32) -> f32 {
+    let h = half_height.max(0.0);
+    let clamped = Vec3::new(q.x, q.y.clamp(-h, h), q.z);
+    (q - clamped).len() - radius.max(0.0)
+}
+
+fn sweep_sphere_capsule(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, rot: Quat, br: f32, half_height: f32) -> Option<(f32, Vec3)> {
+    let inv = rot.conjugate();
+    let p = inv.rotate(pos - center);
+    let v = inv.rotate(disp);
+    let f = |t: f32| capsule_sdf_local(p + v * t, half_height, br + radius);
+    if f(0.0) <= 0.0 {
+        let h = half_height.max(0.0);
+        let clamped = Vec3::new(p.x, p.y.clamp(-h, h), p.z);
+        let mut n_local = (p - clamped).normalized();
+        if !(n_local.len_sq() > 1e-12) {
+            n_local = Vec3::new(0.0, 1.0, 0.0);
+        }
+        return Some((0.0, rot.rotate(-n_local)));
+    }
+    // 外接 AABB（半径为 capsule 半径 + 源球半径）求进入下界，再粗扫 + 二分细化。
+    let ext = Vec3::new(br, half_height.max(0.0) + br, br) + Vec3::splat(radius);
+    let mut lo = slab_enter(p, v, ext)?.max(0.0);
+    let mut hi = 1.0f32;
+    let mut found = false;
+    for k in 0..32 {
+        let t = lo + (hi - lo) * (k as f32 / 32.0);
+        if f(t) <= 0.0 {
+            hi = t;
+            found = true;
+            break;
+        }
+        lo = t;
+    }
+    if !found {
+        return None;
+    }
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        if f(mid) <= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let h = half_height.max(0.0);
+    let q = p + v * hi;
+    let clamped = Vec3::new(q.x, q.y.clamp(-h, h), q.z);
+    let delta = q - clamped;
+    let n_local = if delta.len_sq() > 1e-12 { delta.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+    let n = rot.rotate(-n_local);
+    Some((hi, if n.len_sq() > 1e-12 { n.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }))
 }
 
 fn sweep_sphere_sphere(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, br: f32) -> Option<(f32, Vec3)> {

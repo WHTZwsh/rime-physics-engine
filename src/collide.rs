@@ -112,6 +112,21 @@ pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32) -> Option<Manifold> {
         (Shape::Sphere { radius }, Shape::Box { half }) => collide_sphere_box(a, b, *radius, *half),
         (Shape::Box { half }, Shape::Sphere { radius }) => collide_box_sphere(a, b, *half, *radius),
         (Shape::Box { half: ha }, Shape::Box { half: hb }) => collide_box_box(a, b, *ha, *hb),
+        (Shape::Sphere { radius }, Shape::Capsule { radius: cr, half_height: ch }) => {
+            collide_sphere_capsule(a, b, *radius, *cr, *ch)
+        }
+        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Sphere { radius }) => {
+            collide_capsule_sphere(a, b, *cr, *ch, *radius)
+        }
+        (Shape::Capsule { radius: ca, half_height: ha }, Shape::Capsule { radius: cb, half_height: hb }) => {
+            collide_capsule_capsule(a, b, *ca, *ha, *cb, *hb)
+        }
+        (Shape::Box { half }, Shape::Capsule { radius: cr, half_height: ch }) => {
+            collide_box_capsule(a, b, *half, *cr, *ch)
+        }
+        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Box { half }) => {
+            collide_capsule_box(a, b, *cr, *ch, *half)
+        }
     }?;
     let friction = (a.friction * b.friction).sqrt();
     let static_friction = if a.static_friction > 0.0 || b.static_friction > 0.0 {
@@ -133,6 +148,134 @@ pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32) -> Option<Manifold> {
     }
     m.count = raw.count;
     Some(m)
+}
+
+/// 胶囊体段端点（世界坐标）：局部 Y 轴方向 ±half_height。
+pub fn capsule_segment(body: &Body, half_height: f32) -> (Vec3, Vec3) {
+    let axis = body.rot.to_mat3().col(1);
+    let h = half_height.max(0.0);
+    (body.pos - axis * h, body.pos + axis * h)
+}
+
+/// 点到线段最近点。
+pub fn closest_point_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
+    let ab = b - a;
+    let l2 = ab.len_sq();
+    if l2 <= 1e-12 {
+        return a;
+    }
+    let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
+    a + ab * t
+}
+
+/// 线段-线段最近点对（标准 Ericson 算法，含平行退化处理）。
+pub fn segment_segment_closest(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
+    let d1 = q1 - p1;
+    let d2 = q2 - p2;
+    let r = p1 - p2;
+    let a = d1.len_sq();
+    let e = d2.len_sq();
+    let f = d2.dot(r);
+    if a <= 1e-12 && e <= 1e-12 {
+        return (p1, p2);
+    }
+    if a <= 1e-12 {
+        let t = (f / e).clamp(0.0, 1.0);
+        return (p1, p2 + d2 * t);
+    }
+    let c = d1.dot(r);
+    if e <= 1e-12 {
+        let s = (-c / a).clamp(0.0, 1.0);
+        return (p1 + d1 * s, p2);
+    }
+    let b = d1.dot(d2);
+    let denom = a * e - b * b;
+    let mut s = if denom > 1e-10 { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
+    let mut t = (b * s + f) / e;
+    if t < 0.0 {
+        t = 0.0;
+        s = (-c / a).clamp(0.0, 1.0);
+    } else if t > 1.0 {
+        t = 1.0;
+        s = ((b - c) / a).clamp(0.0, 1.0);
+    }
+    (p1 + d1 * s, p2 + d2 * t)
+}
+
+/// 球心 sc 半径 sr 与球心 pc 半径 pr 的原始流形（法线从第一个中心指向第二个）。
+fn sphere_sphere_raw(sc: Vec3, sr: f32, pc: Vec3, pr: f32) -> Option<RawManifold> {
+    let d = pc - sc;
+    let rs = sr + pr;
+    let d2 = d.len_sq();
+    if d2 >= rs * rs {
+        return None;
+    }
+    let dist = d2.sqrt();
+    let n = if dist > 1e-6 { d * (1.0 / dist) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let pen = rs - dist;
+    let mut raw = RawManifold::new(n);
+    raw.push(sc + n * (sr - pen * 0.5), pen);
+    Some(raw)
+}
+
+fn collide_sphere_capsule(s: &Body, c: &Body, sr: f32, cr: f32, ch: f32) -> Option<RawManifold> {
+    let (a0, a1) = capsule_segment(c, ch);
+    let q = closest_point_on_segment(s.pos, a0, a1);
+    sphere_sphere_raw(s.pos, sr, q, cr)
+}
+
+fn collide_capsule_sphere(c: &Body, s: &Body, cr: f32, ch: f32, sr: f32) -> Option<RawManifold> {
+    let mut raw = collide_sphere_capsule(s, c, sr, cr, ch)?;
+    raw.normal = -raw.normal;
+    Some(raw)
+}
+
+fn collide_capsule_capsule(a: &Body, b: &Body, ra: f32, ha: f32, rb: f32, hb: f32) -> Option<RawManifold> {
+    let (a0, a1) = capsule_segment(a, ha);
+    let (b0, b1) = capsule_segment(b, hb);
+    let (qa, qb) = segment_segment_closest(a0, a1, b0, b1);
+    sphere_sphere_raw(qa, ra, qb, rb)
+}
+
+/// 线段上距 AABB 最近的点：点到凸集的距离沿线段是凸函数，用固定次数三分搜索保证确定性。
+fn segment_box_closest_local(l0: Vec3, l1: Vec3, half: Vec3) -> Vec3 {
+    let dist = |q: Vec3| -> f32 {
+        let dx = (q.x.abs() - half.x).max(0.0);
+        let dy = (q.y.abs() - half.y).max(0.0);
+        let dz = (q.z.abs() - half.z).max(0.0);
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let mut lo = 0.0f32;
+    let mut hi = 1.0f32;
+    for _ in 0..24 {
+        let t1 = lo + (hi - lo) / 3.0;
+        let t2 = hi - (hi - lo) / 3.0;
+        if dist(l0 + (l1 - l0) * t1) <= dist(l0 + (l1 - l0) * t2) {
+            hi = t2;
+        } else {
+            lo = t1;
+        }
+    }
+    l0 + (l1 - l0) * (0.5 * (lo + hi))
+}
+
+/// 盒（box 为第一个刚体）对胶囊：把胶囊段变换到盒局部空间，三分搜索最近段点后复用球-盒流形。
+fn collide_box_capsule(box_body: &Body, cap_body: &Body, half: Vec3, cr: f32, ch: f32) -> Option<RawManifold> {
+    let inv = box_body.rot.conjugate();
+    let axis = cap_body.rot.to_mat3().col(1);
+    let axis_local = inv.rotate(axis);
+    let center_local = inv.rotate(cap_body.pos - box_body.pos);
+    let l0 = center_local - axis_local * ch.max(0.0);
+    let l1 = center_local + axis_local * ch.max(0.0);
+    let q = segment_box_closest_local(l0, l1, half.abs());
+    let q_world = box_body.pos + box_body.rot.rotate(q);
+    sphere_box_raw(q_world, cr, box_body.pos, box_body.rot, half)
+}
+
+fn collide_capsule_box(cap_body: &Body, box_body: &Body, cr: f32, ch: f32, half: Vec3) -> Option<RawManifold> {
+    let mut raw = collide_box_capsule(box_body, cap_body, half, cr, ch)?;
+    raw.normal = -raw.normal;
+    Some(raw)
 }
 
 fn collide_sphere_sphere(a: &Body, b: &Body, ra: f32, rb: f32) -> Option<RawManifold> {
@@ -308,26 +451,128 @@ fn face_contacts(
     len = clip_plane(&poly_a[..len], &mut poly_b, -sv, -dv + hv);
     core::mem::swap(&mut poly_a, &mut poly_b);
 
-    let mut raw = RawManifold::new(n_ab);
+    // 裁剪后的多边形最多 8 个顶点：先收集全部穿透点，再用面积缩减挑出
+    // 覆盖最均匀的 4 点流形（最深点 + 最远点 + 两侧支持点），比单纯取
+    // "最深的 4 个"更能抑制长接触面上的抖动。
+    let mut cand: [(Vec3, f32); 8] = [(Vec3::ZERO, 0.0); 8];
+    let mut cn = 0usize;
     let mut deepest: Option<(Vec3, f32)> = None;
-    let mut pushed = false;
     for i in 0..len {
         let p = poly_a[i];
         let sep = ref_n.dot(p - ref_c);
         if deepest.map_or(true, |(_, d)| -sep > d) {
             deepest = Some((p, -sep));
         }
-        if sep <= 0.0 {
-            raw.push(p, -sep);
-            pushed = true;
+        if sep <= 0.0 && cn < 8 {
+            cand[cn] = (p, -sep);
+            cn += 1;
         }
     }
-    if !pushed {
+    let mut raw = RawManifold::new(n_ab);
+    if cn == 0 {
         if let Some((p, d)) = deepest {
             raw.push(p, d.max(0.0));
         }
+        return raw;
+    }
+    if cn <= 4 {
+        for i in 0..cn {
+            let (p, pen) = cand[i];
+            raw.push(p, pen);
+        }
+    } else {
+        for (p, pen) in reduce_contacts(&cand[..cn], n_ab) {
+            raw.push(p, pen);
+        }
     }
     raw
+}
+
+/// 接触点面积缩减：保留最深点 p0、距 p0 最远点 p1、与 (p0,p1) 三角形
+/// 有向面积最大的 p2，以及相反一侧支持点 p3（无相反侧时取次大者）。
+fn reduce_contacts(cand: &[(Vec3, f32)], normal: Vec3) -> Vec<(Vec3, f32)> {
+    let mut deepest = 0usize;
+    for i in 1..cand.len() {
+        if cand[i].1 > cand[deepest].1 {
+            deepest = i;
+        }
+    }
+    let p0 = deepest;
+    let mut far = 0usize;
+    let mut far_d = -1.0f32;
+    for i in 0..cand.len() {
+        let d = (cand[i].0 - cand[p0].0).len_sq();
+        if d > far_d {
+            far_d = d;
+            far = i;
+        }
+    }
+    let p1 = far;
+    let e01 = cand[p1].0 - cand[p0].0;
+    let mut p2 = usize::MAX;
+    let mut p3 = usize::MAX;
+    let mut best2 = 0.0f32;
+    let mut best3 = 0.0f32;
+    let mut best3_any = 0.0f32;
+    for i in 0..cand.len() {
+        if i == p0 || i == p1 {
+            continue;
+        }
+        let cc = e01.cross(cand[i].0 - cand[p0].0).dot(normal);
+        let mag = cc.abs();
+        if mag > best2 {
+            best2 = mag;
+            p2 = i;
+        }
+    }
+    if p2 == usize::MAX {
+        // 退化（共线）：按距离补齐
+        let mut rest: Vec<usize> = (0..cand.len()).filter(|&i| i != p0 && i != p1).collect();
+        rest.sort_by(|&a, &b| {
+            (cand[b].0 - cand[p0].0).len_sq().total_cmp(&(cand[a].0 - cand[p0].0).len_sq())
+        });
+        let mut out = vec![cand[p0], cand[p1]];
+        for i in rest.into_iter().take(2) {
+            out.push(cand[i]);
+        }
+        return out;
+    }
+    let s2 = e01.cross(cand[p2].0 - cand[p0].0).dot(normal).signum();
+    for i in 0..cand.len() {
+        if i == p0 || i == p1 || i == p2 {
+            continue;
+        }
+        let cc = e01.cross(cand[i].0 - cand[p0].0).dot(normal);
+        let mag = cc.abs();
+        // 优先取与 p2 相反一侧的支持点，其次取同侧次大点。
+        if cc * s2 < 0.0 && mag > best3 {
+            best3 = mag;
+            p3 = i;
+        }
+        if mag > best3_any {
+            best3_any = mag;
+        }
+    }
+    if p3 == usize::MAX {
+        let mut alt = usize::MAX;
+        let mut alt_d = 0.0f32;
+        for i in 0..cand.len() {
+            if i == p0 || i == p1 || i == p2 {
+                continue;
+            }
+            let d = (cand[i].0 - cand[p0].0).len_sq() + (cand[i].0 - cand[p1].0).len_sq();
+            if d > alt_d {
+                alt_d = d;
+                alt = i;
+            }
+        }
+        p3 = alt;
+    }
+    let mut out = vec![cand[p0], cand[p1], cand[p2]];
+    if p3 != usize::MAX {
+        out.push(cand[p3]);
+    }
+    out
 }
 
 fn collide_box_box(a: &Body, b: &Body, ha: Vec3, hb: Vec3) -> Option<RawManifold> {

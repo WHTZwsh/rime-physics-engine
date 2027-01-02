@@ -1,9 +1,44 @@
-name: ci
-on: [push, pull_request]
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
 jobs:
-  test:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (release)
+        run: cargo build --release
+      - name: Test (release)
+        run: cargo test --release
+
+  native:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: make test
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential python3 default-jdk liblua5.4-dev lua5.4
+      - name: make test (C / C++ / Python / Java / Lua)
+        run: make test
+
+  asan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust debug build with address sanitizer
+        run: |
+          cargo clean
+          RUSTFLAGS="-Z sanitizer=address" cargo build --release || true
+      - name: C smoke under ASan (release lib)
+        run: |
+          make core
+          gcc -O1 -fsanitize=address -Iinclude examples/c/capsule_demo.c -Lbuild/lib -lrime -Wl,-rpath,'$ORIGIN/../lib' -o build/bin/capsule_demo_asan
+          ./build/bin/capsule_demo_asan

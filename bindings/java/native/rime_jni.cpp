@@ -1,3 +1,4 @@
+#include <vector>
 #include <jni.h>
 #include "rime.h"
 
@@ -594,3 +595,131 @@ JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getKineticEnergy(JNIEn
 }
 
 }
+
+// ============ 0.9.0 新增 ============
+
+extern "C" {
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_abiVersion(JNIEnv*, jclass) {
+    return static_cast<jint>(rime_abi_version());
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addCapsule(JNIEnv*, jclass, jlong world,
+        jfloat radius, jfloat halfHeight, jfloat density, jfloat x, jfloat y, jfloat z,
+        jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_capsule(W(world), radius, halfHeight, density, x, y, z,
+                                                    qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addFixedJoint(JNIEnv*, jclass, jlong world,
+        jint a, jint b, jfloat lax, jfloat lay, jfloat laz, jfloat lbx, jfloat lby, jfloat lbz) {
+    return static_cast<jint>(rime_world_add_fixed_joint(W(world), static_cast<uint32_t>(a),
+                                                        static_cast<uint32_t>(b), lax, lay, laz, lbx, lby, lbz));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addBallSocketJoint(JNIEnv*, jclass, jlong world,
+        jint a, jint b, jfloat lax, jfloat lay, jfloat laz, jfloat lbx, jfloat lby, jfloat lbz) {
+    return static_cast<jint>(rime_world_add_ball_socket_joint(W(world), static_cast<uint32_t>(a),
+                                                              static_cast<uint32_t>(b), lax, lay, laz, lbx, lby, lbz));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeRigidJoint(JNIEnv*, jclass, jlong world, jint handle) {
+    return rime_world_remove_rigid_joint(W(world), static_cast<uint32_t>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_rigidJointCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_rigid_joint_count(W(world)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_rigidJointInfo(JNIEnv* env, jclass, jlong world,
+        jint index, jfloatArray out5) {
+    RimeRigidJointInfo info;
+    if (!rime_world_rigid_joint_info(W(world), static_cast<uint32_t>(index), &info)) return JNI_FALSE;
+    float vals[5] = {static_cast<float>(info.body_a), static_cast<float>(info.body_b),
+                     static_cast<float>(info.kind), info.position_error, info.rotation_error};
+    env->SetFloatArrayRegion(out5, 0, 5, vals);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_raycastAll(JNIEnv* env, jclass, jlong world,
+        jfloat ox, jfloat oy, jfloat oz, jfloat dx, jfloat dy, jfloat dz, jfloat maxT,
+        jfloatArray outHits, jint cap) {
+    if (cap <= 0) return 0;
+    std::vector<RimeRayHit> hits(cap);
+    uint32_t n = rime_world_raycast_all(W(world), ox, oy, oz, dx, dy, dz, maxT, hits.data(), static_cast<uint32_t>(cap));
+    for (uint32_t k = 0; k < n; ++k) {
+        float vals[8] = {static_cast<float>(hits[k].handle), hits[k].t,
+                         hits[k].px, hits[k].py, hits[k].pz, hits[k].nx, hits[k].ny, hits[k].nz};
+        env->SetFloatArrayRegion(outHits, static_cast<jsize>(k) * 8, 8, vals);
+    }
+    return static_cast<jint>(n);
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_overlapSphere(JNIEnv* env, jclass, jlong world,
+        jfloat x, jfloat y, jfloat z, jfloat radius, jintArray out, jint cap) {
+    if (cap <= 0) return 0;
+    std::vector<uint32_t> ids(cap);
+    uint32_t n = rime_world_overlap_sphere(W(world), x, y, z, radius, ids.data(), static_cast<uint32_t>(cap));
+    env->SetIntArrayRegion(out, 0, static_cast<jsize>(n), reinterpret_cast<const jint*>(ids.data()));
+    return static_cast<jint>(n);
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_overlapAabb(JNIEnv* env, jclass, jlong world,
+        jfloat minx, jfloat miny, jfloat minz, jfloat maxx, jfloat maxy, jfloat maxz, jintArray out, jint cap) {
+    if (cap <= 0) return 0;
+    std::vector<uint32_t> ids(cap);
+    uint32_t n = rime_world_overlap_aabb(W(world), minx, miny, minz, maxx, maxy, maxz, ids.data(), static_cast<uint32_t>(cap));
+    env->SetIntArrayRegion(out, 0, static_cast<jsize>(n), reinterpret_cast<const jint*>(ids.data()));
+    return static_cast<jint>(n);
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_eventInfoCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_event_info_count(W(world)));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_eventInfo(JNIEnv* env, jclass, jlong world,
+        jint index, jfloatArray out10) {
+    RimeEventInfo e;
+    if (!rime_world_event_info(W(world), static_cast<uint32_t>(index), &e)) return JNI_FALSE;
+    float vals[10] = {static_cast<float>(e.kind), static_cast<float>(e.body_a), static_cast<float>(e.body_b),
+                      e.nx, e.ny, e.nz, e.px, e.py, e.pz, e.normal_impulse};
+    env->SetFloatArrayRegion(out10, 0, 10, vals);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_snapshotSize(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_snapshot_size(W(world)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_snapshot(JNIEnv* env, jclass, jlong world, jbyteArray buf) {
+    jsize cap = env->GetArrayLength(buf);
+    std::vector<uint8_t> data(cap);
+    uint32_t written = rime_world_snapshot(W(world), data.data(), static_cast<uint32_t>(cap));
+    if (written > 0) {
+        env->SetByteArrayRegion(buf, 0, static_cast<jsize>(written), reinterpret_cast<const jbyte*>(data.data()));
+    }
+    return static_cast<jint>(written);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_restore(JNIEnv* env, jclass, jlong world,
+        jbyteArray buf, jint len) {
+    if (len <= 0) return JNI_FALSE;
+    jbyte* data = env->GetByteArrayElements(buf, nullptr);
+    bool ok = rime_world_restore(W(world), reinterpret_cast<const uint8_t*>(data), static_cast<uint32_t>(len)) != 0;
+    env->ReleaseByteArrayElements(buf, data, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setFieldCutoff(JNIEnv*, jclass, jlong world, jfloat cutoff) {
+    rime_world_set_field_cutoff(W(world), cutoff);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_rime_physics_RimeNative_getFieldCutoff(JNIEnv*, jclass, jlong world) {
+    return rime_world_get_field_cutoff(W(world));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_lastStepDtClamped(JNIEnv*, jclass, jlong world) {
+    return rime_world_last_step_dt_clamped(W(world)) ? JNI_TRUE : JNI_FALSE;
+}
+
+} /* extern "C" */

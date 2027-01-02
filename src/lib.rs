@@ -7,12 +7,13 @@ pub mod math;
 pub mod material;
 pub mod optimizer;
 pub mod shape;
+pub mod snapshot;
 pub mod spring;
 pub mod thermal;
 pub mod world;
 
 pub use body::{Body, BodyKind};
-pub use joint::{DistanceJoint, JointInfo};
+pub use joint::{DistanceJoint, JointInfo, RigidJoint, RigidJointInfo, RigidKind};
 pub use math::{Mat3, Quat, Vec3};
 pub use material::{MaterialPreset, MaterialProps};
 pub use shape::Shape;

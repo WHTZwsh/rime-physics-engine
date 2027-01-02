@@ -164,9 +164,21 @@ impl Body {
                     r.m[2][0] * h.x + r.m[2][1] * h.y + r.m[2][2] * h.z,
                 )
             }
+            Shape::Capsule { radius, half_height } => {
+                // 胶囊沿局部 Y 轴：任意方向 i 上的投影上界为 half_height*|axisY_i| + radius。
+                let col_y = self.rot.to_mat3().col(1);
+                let rr = radius.abs();
+                let h = half_height.abs();
+                Vec3::new(col_y.x.abs() * h + rr, col_y.y.abs() * h + rr, col_y.z.abs() * h + rr)
+            }
         };
         self.aabb_min = self.pos - ext;
         self.aabb_max = self.pos + ext;
+    }
+
+    #[inline]
+    pub(crate) fn finite3(v: Vec3) -> bool {
+        v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
     }
 
     #[inline]
@@ -177,6 +189,9 @@ impl Body {
 
     #[inline]
     pub fn apply_impulse_at(&mut self, impulse: Vec3, point: Vec3) {
+        if !Self::finite3(impulse) || !Self::finite3(point) {
+            return;
+        }
         if self.inv_mass > 0.0 {
             self.vel += impulse * self.inv_mass;
             let r = point - self.pos;
@@ -187,6 +202,9 @@ impl Body {
 
     #[inline]
     pub fn apply_force_at(&mut self, force: Vec3, point: Vec3) {
+        if !Self::finite3(force) || !Self::finite3(point) {
+            return;
+        }
         if self.inv_mass > 0.0 {
             self.force += force;
             let r = point - self.pos;
@@ -197,6 +215,9 @@ impl Body {
 
     #[inline]
     pub fn set_position(&mut self, pos: Vec3) {
+        if !Self::finite3(pos) {
+            return;
+        }
         self.pos = pos;
         self.pseudo_vel = Vec3::ZERO;
         self.pseudo_ang_vel = Vec3::ZERO;
@@ -206,6 +227,9 @@ impl Body {
 
     #[inline]
     pub fn set_rotation(&mut self, rot: Quat) {
+        if !rot.w.is_finite() || !rot.x.is_finite() || !rot.y.is_finite() || !rot.z.is_finite() {
+            return;
+        }
         self.rot = rot.normalize();
         self.update_inertia();
         self.update_aabb();
@@ -214,12 +238,18 @@ impl Body {
 
     #[inline]
     pub fn set_velocity(&mut self, vel: Vec3) {
+        if !Self::finite3(vel) {
+            return;
+        }
         self.vel = vel;
         self.wake();
     }
 
     #[inline]
     pub fn set_angular_velocity(&mut self, w: Vec3) {
+        if !Self::finite3(w) {
+            return;
+        }
         self.ang_vel = w;
         self.wake();
     }
