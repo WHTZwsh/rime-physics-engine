@@ -7,7 +7,7 @@ use crate::shape::Shape;
 use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"1.0.0\0";
+static VERSION: &[u8] = b"1.0.1\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

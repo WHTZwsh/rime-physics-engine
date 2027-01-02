@@ -2,10 +2,10 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`1.0.0`
+- 版本：`1.0.1`
 - 许可证：MIT
 - 核心动态库体积：约 **800 KB**（Linux x86_64，`-O3 + LTO + strip`）
-- Rust 核心 0 个第三方 crate，增量 `cargo build --release` 约 1 秒（全量约 5 秒）；121 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化 / 凸体形状族 / 关节 / 确定性并行测试全部通过
+- Rust 核心 0 个第三方 crate，增量 `cargo build --release` 约 1 秒（全量约 5 秒）；122 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化 / 凸体形状族 / 关节 / 确定性并行测试全部通过
 - 多语言绑定全量同步：Rust API、C ABI（177 个导出函数）、C++ RAII、Python `ctypes`、Java/JNI（含 Android）、Lua 5.4
 
 ---
@@ -231,7 +231,7 @@ rime-physics-engine/
 
 **确定性并行**：`World::set_parallel(true, threads)`（或 `rime_world_set_parallel`）在接触流形数 ≥ 512 时按接触岛屿（并查集连通分量）把速度 / 位置求解分发到标准线程，任务按原子游标动态领取；与激活关节相连的接触流形保持串行并沿用「先接触后关节」顺序。并行与串行的每个流形运算序列完全相同，`tests/parallel_v10.rs` 验证两者状态逐位一致（含关节场景）。宽相、积分、事件与调试输出仍为单线程。
 
-回归测试（`cargo test --release`，**121 项**，约 0.6 s）：
+回归测试（`cargo test --release`，**122 项**，约 0.6 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -254,7 +254,8 @@ rime-physics-engine/
 - 铰链 / 滑动关节 6 项（`tests/joints_v10.rs`，1.0.0）：铰链摆动（锚点轨道保持）、限位拦停、马达加速到目标角速度、滑块行程限位与横向锁定、滑块马达速度、参数校验与移除清理
 - 确定性并行 2 项（`tests/parallel_v10.rs`，1.0.0）：大场景并行与串行逐位一致、带关节场景并行与串行逐位一致
 - 快照 v4（资产）3 项（`tests/snapshot_v10.rs`，1.0.0）：含凸包 / 网格 / 复合 / 铰链 / 滑块场景恢复后继续 120 步逐位一致、恢复后射线与碰撞查询一致、截断 / 损坏快照被拒且不破坏现有世界
-- 多语言示例回归（`make test` + `make lua`）：Rust 121 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=1.0.0`、`abi=10` 且真实物理字段一致，并逐一验证 0.9.0 与 1.0.0 新能力（胶囊体、固定/球窝关节、圆柱 / 凸包 / 网格 / 复合落地、铰链摆动与滑块限位、并行、重定位、调试线框、快照恢复、ABI 版本）
+- 复合 vs 三角网格 1 项（`tests/compound_mesh_v101.rs`，1.0.1）：8 球复合成环在静态三角网格上稳定落地（修复 1.0.0 复合形状与网格碰撞路由缺失）
+- 多语言示例回归（`make test` + `make lua`）：Rust 122 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=1.0.0`、`abi=10` 且真实物理字段一致，并逐一验证 0.9.0 与 1.0.0 新能力（胶囊体、固定/球窝关节、圆柱 / 凸包 / 网格 / 复合落地、铰链摆动与滑块限位、并行、重定位、调试线框、快照恢复、ABI 版本）
 
 ---
 
@@ -534,7 +535,7 @@ typedef struct RimeSpringInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"1.0.0"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
+| `rime_version()` | `"1.0.1"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -700,6 +701,11 @@ typedef struct RimeSpringInfo {
 ---
 
 ## 9.1 更新记录
+
+### 1.0.1
+
+- **修复**：复合形状（`Shape::Compound`）与静态三角网格碰撞时，窄相分发先命中网格分支并按单一凸体处理，导致环状复合体穿过网格地面。现在 `collide_raw_shapes` 先处理复合分支，`collide_compound` 内部按部件对分发（网格部件走解析凸体-三角形路径，其余走 GJK/EPA），复合形状可稳定落在三角网格上。
+- **测试**：新增 `tests/compound_mesh_v101.rs`，Rust 测试总数 **121 → 122**；C ABI 不变（177 个导出函数），`rime_abi_version() = 10`；版本号升至 `1.0.1`。
 
 ### 1.0.0
 

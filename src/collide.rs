@@ -1,4 +1,4 @@
-use crate::body::Body;
+use crate::body::{Body, BodyKind};
 use crate::math::{Mat3, Quat, Vec3};
 use crate::assets::{support_world, Assets};
 use crate::gjk::{epa, gjk};
@@ -134,6 +134,11 @@ pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32, assets: &Assets) -> Option<
 
 /// 形状级窄相入口：分发解析快速路径 / 通用 GJK-EPA / 复合形状 / 三角网格。
 fn collide_raw_shapes(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold> {
+    let a_comp = matches!(a.shape, Shape::Compound { .. });
+    let b_comp = matches!(b.shape, Shape::Compound { .. });
+    if a_comp || b_comp {
+        return collide_compound(a, b, assets);
+    }
     let a_mesh = a.shape.is_mesh();
     let b_mesh = b.shape.is_mesh();
     if a_mesh || b_mesh {
@@ -147,11 +152,6 @@ fn collide_raw_shapes(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold
             return Some(raw);
         }
         return collide_convex_mesh(a, b, assets);
-    }
-    let a_comp = matches!(a.shape, Shape::Compound { .. });
-    let b_comp = matches!(b.shape, Shape::Compound { .. });
-    if a_comp || b_comp {
-        return collide_compound(a, b, assets);
     }
     // 旧形状解析快速路径（sphere / box / capsule 两两）
     let fast = match (&a.shape, &b.shape) {
@@ -384,6 +384,31 @@ fn collide_support_pair_centered(
 }
 
 /// 凸体（A）对复合形状（B）或 复合对复合/任意：遍历部件、合并流形。
+/// 复合部件对（单凸体 / 网格等）：网格部件走解析凸体-三角形路径，其余走通用 GJK/EPA。
+fn collide_parts(
+    sa: Shape, pa: Vec3, ra: Quat,
+    sb: Shape, pb: Vec3, rb: Quat,
+    assets: &Assets,
+) -> Option<RawManifold> {
+    let a_mesh = sa.is_mesh();
+    let b_mesh = sb.is_mesh();
+    if a_mesh || b_mesh {
+        if a_mesh && b_mesh {
+            return None;
+        }
+        let ca = Body::new(sa, 1.0, pa, ra, BodyKind::Static, 1, 0);
+        let cb = Body::new(sb, 1.0, pb, rb, BodyKind::Static, 2, 0);
+        return if a_mesh {
+            let mut raw = collide_convex_mesh(&cb, &ca, assets)?;
+            raw.normal = -raw.normal;
+            Some(raw)
+        } else {
+            collide_convex_mesh(&ca, &cb, assets)
+        };
+    }
+    collide_generic(&sa, pa, ra, &sb, pb, rb, assets)
+}
+
 fn collide_compound(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold> {
     let a_parts: Vec<(Shape, Vec3, Quat)> = match a.shape {
         Shape::Compound { id, .. } => match assets.compound(id) {
@@ -402,7 +427,7 @@ fn collide_compound(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold> 
     let mut out: Option<RawManifold> = None;
     for (sa, pa, ra) in &a_parts {
         for (sb, pb, rb) in &b_parts {
-            if let Some(raw) = collide_generic(sa, *pa, *ra, sb, *pb, *rb, assets) {
+            if let Some(raw) = collide_parts(*sa, *pa, *ra, *sb, *pb, *rb, assets) {
                 match &mut out {
                     None => out = Some(raw),
                     Some(acc) => {
