@@ -119,11 +119,11 @@ public final class RimeDemo {
 
         // ============ 0.9.0 新能力验证 ============
         try (RimeWorld w = new RimeWorld()) {
-            if (w.abiVersion() != 9) {
+            if (w.abiVersion() != 10) {
                 throw new AssertionError("abi version mismatch");
             }
-            if (!RimeWorld.version().startsWith("0.9")) {
-                throw new AssertionError("version should be 0.9.x: " + RimeWorld.version());
+            if (!RimeWorld.version().startsWith("1.0")) {
+                throw new AssertionError("version should be 1.0.x: " + RimeWorld.version());
             }
             w.addBox(20f, 0.5f, 20f, 1000f, 0f, -0.5f, 0f, RimeWorld.STATIC);
             // 锚点初始对齐（避免给关节注入持续的位置/角度应力）
@@ -164,6 +164,97 @@ public final class RimeDemo {
             if (w.rigidJointCount() != 1) throw new AssertionError("remove rigid joint");
             System.out.printf("capsule+joint drift pos=%.4f rot=%.4f, raycast t=%.3f, snapshot=%d bytes%n",
                     ji[3], ji[4], hits[1], snap.length);
+        }
+
+        // ============ 1.0.0 新能力验证 ============
+        try (RimeWorld w = new RimeWorld()) {
+            w.setSleepEnabled(false);
+            int floor = w.addBox(20f, 0.5f, 20f, 1000f, 0f, -0.5f, 0f, RimeWorld.STATIC);
+            w.setRestitution(floor, 0f);
+
+            // 圆柱 / 凸包 / 复合 落地
+            int cyl = w.addCylinder(0.3f, 0.5f, 5f, 0f, 1.5f, 0f, RimeWorld.DYNAMIC);
+            if (cyl == 0) throw new AssertionError("addCylinder failed");
+            w.setRestitution(cyl, 0f);
+            float[] pts = {
+                -0.4f, -0.4f, -0.4f, 0.4f, -0.4f, -0.4f, 0.4f, 0.4f, -0.4f, -0.4f, 0.4f, -0.4f,
+                -0.4f, -0.4f, 0.4f, 0.4f, -0.4f, 0.4f, 0.4f, 0.4f, 0.4f, -0.4f, 0.4f, 0.4f};
+            int hid = w.addHullAsset(pts);
+            int hull = w.addHull(hid, 5f, 2f, 1.2f, 0f, RimeWorld.DYNAMIC);
+            if (hid == 0 || hull == 0) throw new AssertionError("addHull failed");
+            w.setRestitution(hull, 0f);
+            float[] parts = {
+                0f, 0.25f, 0f, 0f, -0.6f, 0f, 0f, 1f, 0f, 0f, 0f,
+                0f, 0.25f, 0f, 0f, 0.6f, 0f, 0f, 1f, 0f, 0f, 0f,
+                1f, 0.45f, 0.08f, 0.08f, 0f, 0f, 0f, 1f, 0f, 0f, 0f};
+            int cid = w.addCompoundAsset(parts);
+            int comp = w.addCompound(cid, 1f, 0.35f, 0.2f, 5f, -2f, 1.2f, 0f, RimeWorld.DYNAMIC);
+            if (cid == 0 || comp == 0) throw new AssertionError("addCompound failed");
+            w.setRestitution(comp, 0f);
+
+            // 三角网格地面（y=3，单面朝上）托住球
+            float[] verts = {
+                -20f, 0f, -20f, 20f, 0f, 20f, 20f, 0f, -20f,
+                -20f, 0f, -20f, -20f, 0f, 20f, 20f, 0f, 20f};
+            int[] tri = {0, 1, 2, 3, 4, 5};
+            int mid = w.addMeshAsset(verts, tri);
+            int mesh = w.addMesh(mid, 0f, 3f, 0f, RimeWorld.STATIC);
+            if (mid == 0 || mesh == 0) throw new AssertionError("addMesh failed");
+            int ball = w.addSphere(0.3f, 5f, 6f, 5f, 0f, RimeWorld.DYNAMIC);
+            w.setRestitution(ball, 0f);
+
+            // 铰链摆动（Z 轴）与滑块限位（Y 轴，行程 [-1.2, 0]）
+            int anchor = w.addBox(0.3f, 0.3f, 0.3f, 0f, 0f, 8.5f, 0f, RimeWorld.STATIC);
+            int arm = w.addBox(0.6f, 0.1f, 0.1f, 5f, 0.6f, 4.8f, 0f, RimeWorld.DYNAMIC);
+            int hj = w.addHingeJoint(anchor, arm, 0f, -3.5f, 0f, -0.6f, 0.2f, 0f, 0f, 0f, 1f);
+            if (hj == 0 || w.hingeJointCount() != 1) throw new AssertionError("addHingeJoint failed");
+            int slid = w.addBox(0.2f, 0.2f, 0.2f, 5f, 0f, 4.8f, 3f, RimeWorld.DYNAMIC);
+            int sj = w.addSliderJoint(anchor, slid, 0f, -3.5f, 3f, 0f, 0.2f, 0f, 0f, 1f, 0f);
+            if (sj == 0 || w.sliderJointCount() != 1) throw new AssertionError("addSliderJoint failed");
+            if (!w.configureSlider(sj, true, -1.2f, 0f, false, 0f, 0f)) throw new AssertionError("configureSlider failed");
+            if (w.configureHinge(hj, true, 2f, 1f, false, 0f, 0f)) throw new AssertionError("invalid hinge limit not rejected");
+
+            float minY = 1e9f;
+            for (int i = 0; i < 240; ++i) {
+                w.step(1f / 60f);
+                float[] ap = w.getPosition(arm);
+                if (ap[1] < minY) minY = ap[1];
+            }
+            float[] cp = w.getPosition(cyl);
+            float[] hp = w.getPosition(hull);
+            float[] mp = w.getPosition(comp);
+            float[] bp = w.getPosition(ball);
+            float[] slp = w.getPosition(slid);
+            if (!(cp[1] > 0.45f && cp[1] < 0.58f)) throw new AssertionError("cylinder rest y " + cp[1]);
+            if (!(hp[1] > 0.35f && hp[1] < 0.48f)) throw new AssertionError("hull rest y " + hp[1]);
+            if (!(mp[1] > 0.18f && mp[1] < 0.42f)) throw new AssertionError("compound rest y " + mp[1]);
+            if (!(bp[1] > 3.26f && bp[1] < 3.36f)) throw new AssertionError("sphere on mesh y " + bp[1]);
+            if (minY > 4.7f) throw new AssertionError("pendulum did not swing, minY=" + minY);
+            if (Math.abs(slp[1] - 3.6f) > 0.12f) throw new AssertionError("slider limit y=" + slp[1]);
+            if (Math.abs(slp[2] - 3f) > 0.05f) throw new AssertionError("slider lateral drift z=" + slp[2]);
+
+            // 移除关节
+            if (!w.removeHingeJoint(hj) || w.hingeJointCount() != 0) throw new AssertionError("removeHingeJoint");
+            if (!w.removeSliderJoint(sj) || w.sliderJointCount() != 0) throw new AssertionError("removeSliderJoint");
+
+            // 调试线框 / 并行切换 / 原点重定位
+            float[] lines = w.debugLines(8192);
+            if (lines.length < 6 || lines.length % 6 != 0) throw new AssertionError("debugLines len " + lines.length);
+            w.setParallel(true, 2);
+            float[] before = w.getPosition(cyl);
+            w.rebase(10f, 0f, 0f);
+            float[] after = w.getPosition(cyl);
+            if (Math.abs((before[0] - 10f) - after[0]) > 1e-3f) {
+                throw new AssertionError("rebase x mismatch " + before[0] + " -> " + after[0]);
+            }
+            w.rebase(-10f, 0f, 0f);
+            float[] after2 = w.getPosition(cyl);
+            if (Math.abs(after2[0] - before[0]) > 1e-3f) throw new AssertionError("rebase restore mismatch");
+            for (int i = 0; i < 30; ++i) w.step(1f / 60f);
+            float[] cp2 = w.getPosition(cyl);
+            if (!(cp2[1] > 0.4f && cp2[1] < 0.65f)) throw new AssertionError("unstable after rebase/parallel: " + cp2[1]);
+            System.out.printf("v1.0: cyl=%.3f hull=%.3f compound=%.3f meshBall=%.3f hingeMinY=%.3f sliderY=%.3f lines=%d%n",
+                    cp[1], hp[1], mp[1], bp[1], minY, slp[1], lines.length);
         }
         System.out.println("java binding OK");
     }

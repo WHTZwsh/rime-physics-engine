@@ -91,6 +91,16 @@ pub fn projected_area(shape: Shape) -> f32 {
             let r = radius.abs();
             std::f32::consts::PI * r * r * (1.0 + 4.0 * half_height.abs().max(0.0) / (3.0 * r.max(1e-6)))
         }
+        // 圆柱：轴向投影 πr² 与侧向投影 2r·h 的平均。
+        Shape::Cylinder { radius, half_height } => {
+            let r = radius.abs();
+            let h = 2.0 * half_height.abs();
+            0.5 * (std::f32::consts::PI * r * r + 2.0 * r * h)
+        }
+        Shape::ConvexHull { half, .. } | Shape::TriangleMesh { half, .. } | Shape::Compound { half, .. } => {
+            let h = half.abs();
+            (h.x * h.y + h.y * h.z + h.z * h.x) * (4.0 / 3.0)
+        }
     }
 }
 

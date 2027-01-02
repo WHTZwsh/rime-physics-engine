@@ -93,5 +93,81 @@ int main() {
                   && w3.gas_temperature() == 300.0f && w3.thermal_enabled()
                   && w3.radiation_enabled() && temp < 400.0f && temp > 280.0f
                   && speed <= 30.001f && ke > 0.0f;
-    return base_ok && algo_ok && realism_ok && opt_ok ? 0 : 1;
+
+    /* 0.9.0 + 1.0.0: 胶囊与凸体形状族 / 三角网格 / 复合 / 铰链滑块 / 并行 / 重定位 / 快照 */
+    rime::World w4;
+    w4.set_sleep_enabled(false);
+    uint32_t floor4 = w4.add_box({20.0f, 0.5f, 20.0f}, 1000.0f, {0.0f, -0.5f, 0.0f}, RIME_STATIC);
+    w4.set_restitution(floor4, 0.0f);
+    uint32_t cap = w4.add_capsule(0.3f, 0.4f, 5.0f, {0.0f, 2.0f, -3.0f}, RIME_DYNAMIC);
+    w4.set_restitution(cap, 0.0f);
+    uint32_t cyl = w4.add_cylinder(0.3f, 0.5f, 5.0f, {0.0f, 1.5f, 0.0f}, RIME_DYNAMIC);
+    w4.set_restitution(cyl, 0.0f);
+    std::vector<float> pts = {
+        -0.4f, -0.4f, -0.4f, 0.4f, -0.4f, -0.4f, 0.4f, 0.4f, -0.4f, -0.4f, 0.4f, -0.4f,
+        -0.4f, -0.4f, 0.4f, 0.4f, -0.4f, 0.4f, 0.4f, 0.4f, 0.4f, -0.4f, 0.4f, 0.4f};
+    uint32_t hid = w4.add_hull_asset(pts);
+    uint32_t hull = w4.add_hull(hid, 5.0f, {2.0f, 1.2f, 0.0f}, RIME_DYNAMIC);
+    w4.set_restitution(hull, 0.0f);
+    std::vector<float> parts = {
+        0.0f, 0.25f, 0.0f, 0.0f, -0.6f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.25f, 0.0f, 0.0f, 0.6f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.45f, 0.08f, 0.08f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    uint32_t cid = w4.add_compound_asset(parts);
+    uint32_t comp = w4.add_compound(cid, {1.0f, 0.35f, 0.2f}, 5.0f, {-2.0f, 1.2f, 0.0f}, RIME_DYNAMIC);
+    w4.set_restitution(comp, 0.0f);
+    std::vector<float> verts = {
+        -20.0f, 0.0f, -20.0f, 20.0f, 0.0f, 20.0f, 20.0f, 0.0f, -20.0f,
+        -20.0f, 0.0f, -20.0f, -20.0f, 0.0f, 20.0f, 20.0f, 0.0f, 20.0f};
+    std::vector<uint32_t> tri = {0, 1, 2, 3, 4, 5};
+    uint32_t mid = w4.add_mesh_asset(verts, tri);
+    uint32_t meshb = w4.add_mesh(mid, {0.0f, 3.0f, 0.0f}, RIME_STATIC);
+    uint32_t mball = w4.add_sphere(0.3f, 5.0f, {6.0f, 5.0f, 0.0f}, RIME_DYNAMIC);
+    w4.set_restitution(mball, 0.0f);
+    uint32_t anchor = w4.add_box({0.3f, 0.3f, 0.3f}, 0.0f, {0.0f, 8.5f, 0.0f}, RIME_STATIC);
+    uint32_t arm = w4.add_box({0.6f, 0.1f, 0.1f}, 5.0f, {0.6f, 4.8f, 0.0f}, RIME_DYNAMIC);
+    uint32_t hj = w4.add_hinge_joint(anchor, arm, {0.0f, -3.5f, 0.0f}, {-0.6f, 0.2f, 0.0f}, {0.0f, 0.0f, 1.0f});
+    uint32_t slid = w4.add_box({0.2f, 0.2f, 0.2f}, 5.0f, {0.0f, 4.8f, 3.0f}, RIME_DYNAMIC);
+    uint32_t sj = w4.add_slider_joint(anchor, slid, {0.0f, -3.5f, 3.0f}, {0.0f, 0.2f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    bool cyc_ok = cyl != 0 && cap != 0 && hj != 0 && sj != 0 && anchor != 0 && arm != 0 && slid != 0;
+    bool cfg_ok = w4.configure_slider(sj, true, -1.2f, 0.0f, false, 0.0f, 0.0f)
+                  && !w4.configure_hinge(hj, true, 2.0f, 1.0f, false, 0.0f, 0.0f);
+    float min_y = 1e9f;
+    for (int i = 0; i < 240; ++i) {
+        w4.step(1.0f / 60.0f);
+        float y = w4.position(arm).y;
+        if (y < min_y) min_y = y;
+    }
+    rime::Vec3 cp = w4.position(cyl), hp = w4.position(hull), mp = w4.position(comp);
+    rime::Vec3 bp = w4.position(mball), sp = w4.position(slid), kp = w4.position(cap);
+    float kb[6];
+    w4.aabb(cap, kb);
+    bool rest_ok = cp.y > 0.45f && cp.y < 0.58f && hp.y > 0.35f && hp.y < 0.48f
+                   && mp.y > 0.18f && mp.y < 0.42f && bp.y > 3.26f && bp.y < 3.36f
+                   && kp.y > 0.64f && kp.y < 0.76f && kb[1] < 0.05f
+                   && min_y < 4.7f && std::fabs(sp.y - 3.6f) < 0.12f && std::fabs(sp.z - 3.0f) < 0.05f;
+    auto hits = w4.raycast_all({-5.0f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100.0f);
+    auto near = w4.overlap_aabb({-3.0f, -1.0f, -3.0f}, {3.0f, 2.0f, 3.0f});
+    auto lines = w4.debug_lines(8192);
+    std::vector<uint8_t> snap = w4.snapshot();
+    rime::World w5;
+    bool snap_ok = w5.restore(snap) && w5.body_count() == w4.body_count();
+    w4.remove_hinge_joint(hj);
+    w4.remove_slider_joint(sj);
+    bool joints_ok = w4.hinge_joint_count() == 0 && w4.slider_joint_count() == 0 && cfg_ok;
+    bool ray_ok = !hits.empty() && !near.empty() && !lines.empty() && lines.size() % 6 == 0;
+    w4.set_parallel(true, 2);
+    rime::Vec3 bx = w4.position(cyl);
+    w4.rebase({10.0f, 0.0f, 0.0f});
+    rime::Vec3 ax = w4.position(cyl);
+    bool rebase_ok = std::fabs((bx.x - 10.0f) - ax.x) < 1e-3f;
+    w4.rebase({-10.0f, 0.0f, 0.0f});
+    for (int i = 0; i < 30; ++i) w4.step(1.0f / 60.0f);
+    rime::Vec3 cp2 = w4.position(cyl);
+    bool stable_ok = cp2.y > 0.4f && cp2.y < 0.65f;
+    printf("v1.0: cap=%.3f cyl=%.3f hull=%.3f compound=%.3f meshBall=%.3f hingeMinY=%.3f slider=(%.2f,%.2f) lines=%zu hits=%zu near=%zu snap=%zu\n",
+           kp.y, cp.y, hp.y, mp.y, bp.y, min_y, sp.x, sp.y, lines.size(), hits.size(), near.size(), snap.size());
+    bool v10_ok = rest_ok && joints_ok && ray_ok && snap_ok && rebase_ok && stable_ok
+                  && hid != 0 && cid != 0 && mid != 0 && meshb != 0 && cyc_ok;
+    return base_ok && algo_ok && realism_ok && opt_ok && v10_ok ? 0 : 1;
 }

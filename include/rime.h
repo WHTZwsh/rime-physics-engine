@@ -8,12 +8,12 @@
 extern "C" {
 #endif
 
-#define RIME_VERSION_MAJOR 0
-#define RIME_VERSION_MINOR 9
+#define RIME_VERSION_MAJOR 1
+#define RIME_VERSION_MINOR 0
 #define RIME_VERSION_PATCH 0
 
 /* C ABI 版本：0.9.x = 9。同一 ABI 版本内导出函数保持向后兼容。 */
-#define RIME_ABI_VERSION 9
+#define RIME_ABI_VERSION 10
 
 typedef enum RimeBodyKind {
     RIME_DYNAMIC = 0,
@@ -333,6 +333,65 @@ float rime_body_get_heat_transfer(RimeWorld* world, uint32_t id);
 void rime_body_set_emissivity(RimeWorld* world, uint32_t id, float eps);
 float rime_body_get_emissivity(RimeWorld* world, uint32_t id);
 float rime_body_kinetic_energy(RimeWorld* world, uint32_t id);
+
+/* ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============ */
+
+/* 圆柱：沿局部 Y 轴 */
+uint32_t rime_world_add_cylinder(RimeWorld* world, float radius, float half_height, float density,
+                                 float px, float py, float pz,
+                                 float qw, float qx, float qy, float qz, uint32_t kind);
+
+/* 凸包资产：points_xyz 扁平三元组，返回资产 id（>=1） */
+uint32_t rime_world_add_hull_asset(RimeWorld* world, const float* points_xyz, uint32_t count);
+uint32_t rime_world_add_hull(RimeWorld* world, uint32_t hull_id, float density,
+                             float px, float py, float pz,
+                             float qw, float qx, float qy, float qz, uint32_t kind);
+
+/* 静态三角网格资产 */
+uint32_t rime_world_add_mesh_asset(RimeWorld* world, const float* vertices_xyz, uint32_t vertex_count,
+                                   const uint32_t* indices, uint32_t index_count);
+uint32_t rime_world_add_mesh(RimeWorld* world, uint32_t mesh_id,
+                             float px, float py, float pz,
+                             float qw, float qx, float qy, float qz, uint32_t kind);
+
+/* 复合形状资产：每部件 11 个 float = [类型, a, b, c, px, py, pz, qw, qx, qy, qz]
+ * 类型：0 球(a=r) / 1 盒(a,b,c=half) / 2 胶囊(a=r,b=hh) / 3 圆柱(a=r,b=hh) / 4 凸包(a=id) */
+uint32_t rime_world_add_compound_asset(RimeWorld* world, const float* parts, uint32_t count);
+uint32_t rime_world_add_compound(RimeWorld* world, uint32_t comp_id,
+                                 float halfx, float halfy, float halfz, float density,
+                                 float px, float py, float pz,
+                                 float qw, float qx, float qy, float qz, uint32_t kind);
+
+/* 铰链关节（锚点 + 轴，可配限位与马达） */
+uint32_t rime_world_add_hinge_joint(RimeWorld* world, uint32_t a, uint32_t b,
+                                    float lax, float lay, float laz,
+                                    float lbx, float lby, float lbz,
+                                    float ax, float ay, float az);
+uint32_t rime_world_configure_hinge(RimeWorld* world, uint32_t handle,
+                                    uint32_t limit_enabled, float min_angle, float max_angle,
+                                    uint32_t motor_enabled, float motor_speed, float motor_max_torque);
+uint32_t rime_world_remove_hinge_joint(RimeWorld* world, uint32_t handle);
+uint32_t rime_world_hinge_joint_count(RimeWorld* world);
+
+/* 滑动关节（沿轴平移，可配行程限位与马达） */
+uint32_t rime_world_add_slider_joint(RimeWorld* world, uint32_t a, uint32_t b,
+                                     float lax, float lay, float laz,
+                                     float lbx, float lby, float lbz,
+                                     float ax, float ay, float az);
+uint32_t rime_world_configure_slider(RimeWorld* world, uint32_t handle,
+                                     uint32_t limit_enabled, float min_pos, float max_pos,
+                                     uint32_t motor_enabled, float motor_speed, float motor_max_force);
+uint32_t rime_world_remove_slider_joint(RimeWorld* world, uint32_t handle);
+uint32_t rime_world_slider_joint_count(RimeWorld* world);
+
+/* 岛屿并行求解（与串行逐位一致）：threads=0 自动取核数 */
+void rime_world_set_parallel(RimeWorld* world, uint32_t enabled, uint32_t threads);
+
+/* 浮点原点重定位：全部坐标平移 -origin */
+void rime_world_rebase(RimeWorld* world, float x, float y, float z);
+
+/* 调试线框：每 6 个 float 一条线段；返回写入 float 数 */
+uint32_t rime_world_debug_lines(RimeWorld* world, float* out, uint32_t cap_floats);
 
 #ifdef __cplusplus
 }

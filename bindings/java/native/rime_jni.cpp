@@ -722,4 +722,146 @@ JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_lastStepDtClamped(JN
     return rime_world_last_step_dt_clamped(W(world)) ? JNI_TRUE : JNI_FALSE;
 }
 
+
+// ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addCylinder(JNIEnv*, jclass, jlong world,
+        jfloat radius, jfloat halfHeight, jfloat density, jfloat x, jfloat y, jfloat z,
+        jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_cylinder(W(world), radius, halfHeight, density,
+        x, y, z, qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addHullAsset(JNIEnv* env, jclass, jlong world,
+        jfloatArray pointsXyz, jint count) {
+    if (!pointsXyz || count <= 0) return 0;
+    jint len = env->GetArrayLength(pointsXyz);
+    if (count > len / 3) count = len / 3;
+    if (count <= 0) return 0;
+    std::vector<float> pts(static_cast<size_t>(count) * 3);
+    env->GetFloatArrayRegion(pointsXyz, 0, count * 3, pts.data());
+    return static_cast<jint>(rime_world_add_hull_asset(W(world), pts.data(), static_cast<uint32_t>(count)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addHull(JNIEnv*, jclass, jlong world,
+        jint hullId, jfloat density, jfloat x, jfloat y, jfloat z,
+        jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_hull(W(world), static_cast<uint32_t>(hullId), density,
+        x, y, z, qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addMeshAsset(JNIEnv* env, jclass, jlong world,
+        jfloatArray verticesXyz, jint vertexCount, jintArray indices, jint indexCount) {
+    if (!verticesXyz || !indices || vertexCount <= 0 || indexCount <= 0) return 0;
+    jint vlen = env->GetArrayLength(verticesXyz);
+    jint ilen = env->GetArrayLength(indices);
+    if (vertexCount > vlen / 3) vertexCount = vlen / 3;
+    if (indexCount > ilen) indexCount = ilen;
+    if (vertexCount <= 0 || indexCount <= 0) return 0;
+    std::vector<float> verts(static_cast<size_t>(vertexCount) * 3);
+    std::vector<jint> idx(static_cast<size_t>(indexCount));
+    env->GetFloatArrayRegion(verticesXyz, 0, vertexCount * 3, verts.data());
+    env->GetIntArrayRegion(indices, 0, indexCount, idx.data());
+    std::vector<uint32_t> uidx(static_cast<size_t>(indexCount));
+    for (jint i = 0; i < indexCount; ++i) uidx[static_cast<size_t>(i)] = idx[static_cast<size_t>(i)] < 0 ? 0u : static_cast<uint32_t>(idx[static_cast<size_t>(i)]);
+    return static_cast<jint>(rime_world_add_mesh_asset(W(world), verts.data(),
+        static_cast<uint32_t>(vertexCount), uidx.data(), static_cast<uint32_t>(indexCount)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addMesh(JNIEnv*, jclass, jlong world,
+        jint meshId, jfloat x, jfloat y, jfloat z,
+        jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_mesh(W(world), static_cast<uint32_t>(meshId),
+        x, y, z, qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addCompoundAsset(JNIEnv* env, jclass, jlong world,
+        jfloatArray parts, jint count) {
+    if (!parts || count <= 0) return 0;
+    jint len = env->GetArrayLength(parts);
+    if (count > len / 11) count = len / 11;
+    if (count <= 0) return 0;
+    std::vector<float> data(static_cast<size_t>(count) * 11);
+    env->GetFloatArrayRegion(parts, 0, count * 11, data.data());
+    return static_cast<jint>(rime_world_add_compound_asset(W(world), data.data(), static_cast<uint32_t>(count)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addCompound(JNIEnv*, jclass, jlong world,
+        jint compId, jfloat halfx, jfloat halfy, jfloat halfz, jfloat density,
+        jfloat x, jfloat y, jfloat z, jfloat qw, jfloat qx, jfloat qy, jfloat qz, jint kind) {
+    return static_cast<jint>(rime_world_add_compound(W(world), static_cast<uint32_t>(compId),
+        halfx, halfy, halfz, density, x, y, z, qw, qx, qy, qz, static_cast<uint32_t>(kind)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addHingeJoint(JNIEnv*, jclass, jlong world,
+        jint a, jint b, jfloat lax, jfloat lay, jfloat laz,
+        jfloat lbx, jfloat lby, jfloat lbz, jfloat ax, jfloat ay, jfloat az) {
+    return static_cast<jint>(rime_world_add_hinge_joint(W(world),
+        static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+        lax, lay, laz, lbx, lby, lbz, ax, ay, az));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_configureHinge(JNIEnv*, jclass, jlong world,
+        jint handle, jboolean limitEnabled, jfloat minAngle, jfloat maxAngle,
+        jboolean motorEnabled, jfloat motorSpeed, jfloat motorMaxTorque) {
+    return rime_world_configure_hinge(W(world), static_cast<uint32_t>(handle),
+        limitEnabled ? 1u : 0u, minAngle, maxAngle,
+        motorEnabled ? 1u : 0u, motorSpeed, motorMaxTorque) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeHingeJoint(JNIEnv*, jclass, jlong world, jint handle) {
+    return rime_world_remove_hinge_joint(W(world), static_cast<uint32_t>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_hingeJointCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_hinge_joint_count(W(world)));
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_addSliderJoint(JNIEnv*, jclass, jlong world,
+        jint a, jint b, jfloat lax, jfloat lay, jfloat laz,
+        jfloat lbx, jfloat lby, jfloat lbz, jfloat ax, jfloat ay, jfloat az) {
+    return static_cast<jint>(rime_world_add_slider_joint(W(world),
+        static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+        lax, lay, laz, lbx, lby, lbz, ax, ay, az));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_configureSlider(JNIEnv*, jclass, jlong world,
+        jint handle, jboolean limitEnabled, jfloat minPos, jfloat maxPos,
+        jboolean motorEnabled, jfloat motorSpeed, jfloat motorMaxForce) {
+    return rime_world_configure_slider(W(world), static_cast<uint32_t>(handle),
+        limitEnabled ? 1u : 0u, minPos, maxPos,
+        motorEnabled ? 1u : 0u, motorSpeed, motorMaxForce) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_rime_physics_RimeNative_removeSliderJoint(JNIEnv*, jclass, jlong world, jint handle) {
+    return rime_world_remove_slider_joint(W(world), static_cast<uint32_t>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_sliderJointCount(JNIEnv*, jclass, jlong world) {
+    return static_cast<jint>(rime_world_slider_joint_count(W(world)));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_setParallel(JNIEnv*, jclass, jlong world,
+        jboolean enabled, jint threads) {
+    rime_world_set_parallel(W(world), enabled ? 1u : 0u,
+        threads < 0 ? 0u : static_cast<uint32_t>(threads));
+}
+
+JNIEXPORT void JNICALL Java_com_rime_physics_RimeNative_rebase(JNIEnv*, jclass, jlong world, jfloat x, jfloat y, jfloat z) {
+    rime_world_rebase(W(world), x, y, z);
+}
+
+JNIEXPORT jint JNICALL Java_com_rime_physics_RimeNative_debugLines(JNIEnv* env, jclass, jlong world,
+        jfloatArray out, jint capFloats) {
+    if (!out || capFloats <= 0) return 0;
+    jint len = env->GetArrayLength(out);
+    if (capFloats > len) capFloats = len;
+    if (capFloats <= 0) return 0;
+    std::vector<float> tmp(static_cast<size_t>(capFloats));
+    uint32_t n = rime_world_debug_lines(W(world), tmp.data(), static_cast<uint32_t>(capFloats));
+    jint cnt = static_cast<jint>(n > static_cast<uint32_t>(capFloats) ? static_cast<uint32_t>(capFloats) : n);
+    if (cnt > 0) env->SetFloatArrayRegion(out, 0, cnt, tmp.data());
+    return cnt;
+}
+
 } /* extern "C" */

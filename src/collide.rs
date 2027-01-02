@@ -1,5 +1,7 @@
 use crate::body::Body;
 use crate::math::{Mat3, Quat, Vec3};
+use crate::assets::{support_world, Assets};
+use crate::gjk::{epa, gjk};
 use crate::shape::Shape;
 
 pub const MAX_CONTACTS: usize = 4;
@@ -106,28 +108,8 @@ impl RawManifold {
     }
 }
 
-pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32) -> Option<Manifold> {
-    let raw = match (&a.shape, &b.shape) {
-        (Shape::Sphere { radius: ra }, Shape::Sphere { radius: rb }) => collide_sphere_sphere(a, b, *ra, *rb),
-        (Shape::Sphere { radius }, Shape::Box { half }) => collide_sphere_box(a, b, *radius, *half),
-        (Shape::Box { half }, Shape::Sphere { radius }) => collide_box_sphere(a, b, *half, *radius),
-        (Shape::Box { half: ha }, Shape::Box { half: hb }) => collide_box_box(a, b, *ha, *hb),
-        (Shape::Sphere { radius }, Shape::Capsule { radius: cr, half_height: ch }) => {
-            collide_sphere_capsule(a, b, *radius, *cr, *ch)
-        }
-        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Sphere { radius }) => {
-            collide_capsule_sphere(a, b, *cr, *ch, *radius)
-        }
-        (Shape::Capsule { radius: ca, half_height: ha }, Shape::Capsule { radius: cb, half_height: hb }) => {
-            collide_capsule_capsule(a, b, *ca, *ha, *cb, *hb)
-        }
-        (Shape::Box { half }, Shape::Capsule { radius: cr, half_height: ch }) => {
-            collide_box_capsule(a, b, *half, *cr, *ch)
-        }
-        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Box { half }) => {
-            collide_capsule_box(a, b, *cr, *ch, *half)
-        }
-    }?;
+pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32, assets: &Assets) -> Option<Manifold> {
+    let raw = collide_raw_shapes(a, b, assets)?;
     let friction = (a.friction * b.friction).sqrt();
     let static_friction = if a.static_friction > 0.0 || b.static_friction > 0.0 {
         let sa = if a.static_friction > 0.0 { a.static_friction } else { a.friction };
@@ -148,6 +130,479 @@ pub fn collide(a: &Body, ai: u32, b: &Body, bi: u32) -> Option<Manifold> {
     }
     m.count = raw.count;
     Some(m)
+}
+
+/// 形状级窄相入口：分发解析快速路径 / 通用 GJK-EPA / 复合形状 / 三角网格。
+fn collide_raw_shapes(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold> {
+    let a_mesh = a.shape.is_mesh();
+    let b_mesh = b.shape.is_mesh();
+    if a_mesh || b_mesh {
+        if a_mesh && b_mesh {
+            return None;
+        }
+        if a_mesh {
+            // A=mesh, B=convex：先算 convex→mesh 法线，再翻转为 A→B
+            let mut raw = collide_convex_mesh(b, a, assets)?;
+            raw.normal = -raw.normal;
+            return Some(raw);
+        }
+        return collide_convex_mesh(a, b, assets);
+    }
+    let a_comp = matches!(a.shape, Shape::Compound { .. });
+    let b_comp = matches!(b.shape, Shape::Compound { .. });
+    if a_comp || b_comp {
+        return collide_compound(a, b, assets);
+    }
+    // 旧形状解析快速路径（sphere / box / capsule 两两）
+    let fast = match (&a.shape, &b.shape) {
+        (Shape::Sphere { radius: ra }, Shape::Sphere { radius: rb }) => collide_sphere_sphere(a, b, *ra, *rb),
+        (Shape::Sphere { radius }, Shape::Box { half }) => collide_sphere_box(a, b, *radius, *half),
+        (Shape::Box { half }, Shape::Sphere { radius }) => collide_box_sphere(a, b, *half, *radius),
+        (Shape::Box { half: ha }, Shape::Box { half: hb }) => collide_box_box(a, b, *ha, *hb),
+        (Shape::Sphere { radius }, Shape::Capsule { radius: cr, half_height: ch }) => {
+            collide_sphere_capsule(a, b, *radius, *cr, *ch)
+        }
+        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Sphere { radius }) => {
+            collide_capsule_sphere(a, b, *cr, *ch, *radius)
+        }
+        (Shape::Capsule { radius: ca, half_height: ha }, Shape::Capsule { radius: cb, half_height: hb }) => {
+            collide_capsule_capsule(a, b, *ca, *ha, *cb, *hb)
+        }
+        (Shape::Box { half }, Shape::Capsule { radius: cr, half_height: ch }) => {
+            collide_box_capsule(a, b, *half, *cr, *ch)
+        }
+        (Shape::Capsule { radius: cr, half_height: ch }, Shape::Box { half }) => {
+            collide_capsule_box(a, b, *cr, *ch, *half)
+        }
+        _ => {
+            // 含圆柱 / 凸包等新形状：通用 GJK + EPA
+            return collide_generic(&a.shape, a.pos, a.rot, &b.shape, b.pos, b.rot, assets);
+        }
+    };
+    let _ = &a.shape;
+    fast
+}
+
+/// 通用凸体对（GJK 距离 + EPA 深度）：单点流形，法线 A→B。
+fn collide_generic(
+    sa: &Shape,
+    pa: Vec3,
+    ra: Quat,
+    sb: &Shape,
+    pb: Vec3,
+    rb: Quat,
+    assets: &Assets,
+) -> Option<RawManifold> {
+    let sup_a = |d: Vec3| support_world(sa, pa, ra, d, assets);
+    let sup_b = |d: Vec3| support_world(sb, pb, rb, d, assets);
+    let mut raw = collide_support_pair_centered(&sup_a, &sup_b, Some(pa), Some(pb))?;
+    // 多点流形扩展（特征点过滤法）：取两侧形状的表面代表点（顶点 / 圆周采样），
+    // 凡是落入对方内部的点都是真实接触点；避免大平面接触退化为单角点。
+    let n = raw.normal;
+    let base_depth = raw.points[0].1;
+    let (small_first, other_first) = if bound_radius(sa) <= bound_radius(sb) { (0, 1) } else { (1, 0) };
+    let mut cands: Vec<(Vec3, f32)> = Vec::with_capacity(48);
+    let mut pts: Vec<Vec3> = Vec::with_capacity(48);
+    let collect = |slot: usize, cands: &mut Vec<(Vec3, f32)>, pts: &mut Vec<Vec3>| {
+        pts.clear();
+        let (shape, pos, rot, oshape, opos, orot) = if slot == 0 {
+            (sa, pa, ra, sb, pb, rb)
+        } else {
+            (sb, pb, rb, sa, pa, ra)
+        };
+        feature_points(shape, pos, rot, assets, pts);
+        for &p in pts.iter() {
+            let (sd, _, _) = crate::world::shape_sdf_at(oshape, opos, orot, assets, p);
+            if sd < -1e-4 && -sd < 8.0 {
+                for c in cands.iter() {
+                    if (c.0 - p).len() < 1e-3 {
+                        return;
+                    }
+                }
+                if cands.len() < 48 {
+                    cands.push((p, -sd));
+                }
+            }
+        }
+    };
+    collect(small_first, &mut cands, &mut pts);
+    if cands.len() < 2 {
+        collect(other_first, &mut cands, &mut pts);
+    }
+    // 剔除离群点：只保留与最深点深度同一量级（≤ 3×+slop）的接触点
+    let _ = base_depth;
+    if cands.len() >= 2 {
+        cands.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let deepest = cands[0].1;
+        let mut out = RawManifold::new(n);
+        for &(p, pen) in cands.iter() {
+            if pen > deepest * 3.0 + 0.02 && out.count > 0 {
+                continue;
+            }
+            out.push(p, pen);
+            if out.count >= MAX_CONTACTS {
+                break;
+            }
+        }
+        if out.count > 0 {
+            raw = out;
+        }
+    }
+    let _ = (small_first, other_first);
+    Some(raw)
+}
+
+/// 形状的表面代表点（局部采样后转世界）：用于多点流形生成。
+fn feature_points(shape: &Shape, pos: Vec3, rot: Quat, assets: &Assets, out: &mut Vec<Vec3>) {
+    match *shape {
+        Shape::Sphere { .. } => {
+            // 球面接触为单点，交由 EPA 单点流形处理
+        }
+        Shape::Box { half } => {
+            let h = half.abs();
+            for sx in [-1.0f32, 1.0] {
+                for sy in [-1.0f32, 1.0] {
+                    for sz in [-1.0f32, 1.0] {
+                        out.push(pos + rot.rotate(Vec3::new(sx * h.x, sy * h.y, sz * h.z)));
+                    }
+                }
+            }
+        }
+        Shape::Capsule { radius, half_height } => {
+            let axis = rot.to_mat3().col(1);
+            let h = half_height.max(0.0);
+            let r = radius.max(0.0);
+            let helper = if axis.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+            let e1 = axis.cross(helper).normalized();
+            let e2 = axis.cross(e1);
+            for s in [-1.0f32, 1.0] {
+                let c = pos + axis * (h * s);
+                out.push(c + axis * (r * s));
+                out.push(c + e1 * r);
+                out.push(c - e1 * r);
+                out.push(c + e2 * r);
+                out.push(c - e2 * r);
+            }
+        }
+        Shape::Cylinder { radius, half_height } => {
+            let axis = rot.to_mat3().col(1);
+            let h = half_height.max(0.0);
+            let r = radius.max(0.0);
+            let helper = if axis.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+            let e1 = axis.cross(helper).normalized();
+            let e2 = axis.cross(e1);
+            for s in [-1.0f32, 1.0] {
+                let c = pos + axis * (h * s);
+                out.push(c); // 端盖圆心
+                for k in 0..8 {
+                    let a = k as f32 * core::f32::consts::FRAC_PI_4;
+                    out.push(c + (e1 * a.cos() + e2 * a.sin()) * r);
+                }
+            }
+        }
+        Shape::ConvexHull { id, .. } => {
+            if let Some(hull) = assets.hull(id) {
+                for p in hull.points.iter().take(48) {
+                    out.push(pos + rot.rotate(*p));
+                }
+            }
+        }
+        Shape::Compound { id, .. } => {
+            if let Some(parts) = assets.compound(id) {
+                for part in parts {
+                    let wp = pos + rot.rotate(part.pos);
+                    let wr = (rot.mul(part.rot)).normalize();
+                    feature_points(&part.shape, wp, wr, assets, out);
+                }
+            }
+        }
+        Shape::TriangleMesh { .. } => {}
+    }
+}
+
+fn bound_radius(s: &Shape) -> f32 {
+    match *s {
+        Shape::Sphere { radius } => radius.abs(),
+        Shape::Box { half } => half.abs().len(),
+        Shape::Capsule { radius, half_height } => radius.abs() + half_height.abs(),
+        Shape::Cylinder { radius, half_height } => (radius * radius + half_height * half_height).sqrt(),
+        Shape::ConvexHull { half, .. } | Shape::TriangleMesh { half, .. } | Shape::Compound { half, .. } => half.abs().len(),
+    }
+}
+
+/// 带回 refine 中心（各体近似质心）的窄相。
+/// EPA 的接触点从 Minkowski 面顶点平均还原在大平面上不可靠（支撑点返回角点），
+/// 因此改为：取两侧沿法线的支撑点中「距对方质心更近」的一侧，再沿法线内移半个穿透深度。
+fn collide_support_pair_centered(
+    sup_a: &dyn Fn(Vec3) -> Vec3,
+    sup_b: &dyn Fn(Vec3) -> Vec3,
+    center_a: Option<Vec3>,
+    center_b: Option<Vec3>,
+) -> Option<RawManifold> {
+    let g = gjk(sup_a, sup_b);
+    if !g.intersect {
+        // 极浅接近：距离大于阈值视为分离
+        if g.distance > 1e-3 {
+            return None;
+        }
+        let d = g.point_a - g.point_b;
+        if d.len_sq() < 1e-12 {
+            return None;
+        }
+        let n_ab = d.normalized() * -1.0;
+        let mut raw = RawManifold::new(n_ab);
+        raw.push((g.point_a + g.point_b) * 0.5, 0.0);
+        return Some(raw);
+    }
+    if let Some(e) = epa(sup_a, sup_b) {
+        if e.depth.is_finite() && e.normal.len_sq() > 0.5 {
+            let n = e.normal;
+            let point = match (center_a, center_b) {
+                (Some(ca), Some(cb)) => {
+                    let pa = sup_a(n);
+                    let pb = sup_b(n * -1.0);
+                    // 距对方中心更近的一侧支撑点为锚，向重叠区内移半深度。
+                    let da = (pa - cb).len_sq();
+                    let db = (pb - ca).len_sq();
+                    if da <= db { pa + n * (e.depth * 0.5) } else { pb + n * (e.depth * 0.5) }
+                }
+                _ => e.point,
+            };
+            let mut raw = RawManifold::new(n);
+            raw.push(point, e.depth);
+            return Some(raw);
+        }
+    }
+    // EPA 退化兜底：给出零深度接触点（用质心连线作近似法线）
+    let ca = sup_a(Vec3::new(1.0, 0.0, 0.0)) + sup_a(Vec3::new(-1.0, 0.0, 0.0));
+    let cb = sup_b(Vec3::new(1.0, 0.0, 0.0)) + sup_b(Vec3::new(-1.0, 0.0, 0.0));
+    let d = cb - ca;
+    let n = if d.len_sq() > 1e-12 { d.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+    let mut raw = RawManifold::new(n);
+    raw.push((ca + cb) * 0.25, 1e-4);
+    Some(raw)
+}
+
+/// 凸体（A）对复合形状（B）或 复合对复合/任意：遍历部件、合并流形。
+fn collide_compound(a: &Body, b: &Body, assets: &Assets) -> Option<RawManifold> {
+    let a_parts: Vec<(Shape, Vec3, Quat)> = match a.shape {
+        Shape::Compound { id, .. } => match assets.compound(id) {
+            Some(parts) => parts.iter().map(|p| (p.shape, a.pos + a.rot.rotate(p.pos), (a.rot.mul(p.rot)).normalize())).collect(),
+            None => return None,
+        },
+        _ => vec![(a.shape, a.pos, a.rot)],
+    };
+    let b_parts: Vec<(Shape, Vec3, Quat)> = match b.shape {
+        Shape::Compound { id, .. } => match assets.compound(id) {
+            Some(parts) => parts.iter().map(|p| (p.shape, b.pos + b.rot.rotate(p.pos), (b.rot.mul(p.rot)).normalize())).collect(),
+            None => return None,
+        },
+        _ => vec![(b.shape, b.pos, b.rot)],
+    };
+    let mut out: Option<RawManifold> = None;
+    for (sa, pa, ra) in &a_parts {
+        for (sb, pb, rb) in &b_parts {
+            if let Some(raw) = collide_generic(sa, *pa, *ra, sb, *pb, *rb, assets) {
+                match &mut out {
+                    None => out = Some(raw),
+                    Some(acc) => {
+                        // 合并：最深接触的法线为主法线，累加各部件接触点（上限 MAX_CONTACTS）
+                        if raw.normal.dot(acc.normal) < 0.5 {
+                            // 法线差异大（分属不同面）：仍取最深法线的部件
+                            if raw.points[0].1 > acc.points[0].1 {
+                                let keep_pts = acc.points;
+                                let keep_n = acc.count;
+                                *acc = raw;
+                                for i in 0..keep_n {
+                                    acc.push(keep_pts[i].0, keep_pts[i].1);
+                                }
+                            } else {
+                                acc.push(raw.points[0].0, raw.points[0].1);
+                            }
+                        } else {
+                            if raw.points[0].1 > acc.points[0].1 {
+                                acc.normal = raw.normal;
+                            }
+                            for i in 0..raw.count {
+                                acc.push(raw.points[i].0, raw.points[i].1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 凸体（A）对单个三角形（世界坐标，B=网格面）的接触检测。
+/// 直接基于特征点/顶点过滤（不依赖 EPA，薄片形状不会能量化退化）：
+/// ① 凸体的表面代表点落到网格面背侧（沿面法线负侧）→ 接触；
+/// ② 三角形顶点/边中点嵌入凸体内部 → 接触（SDF 判据）。
+/// 结果写入 out_pts，法线写入 out_normal（A→B 约定：从凸体指向网格）。
+fn collide_convex_triangle(
+    convex: &Body,
+    w0: Vec3,
+    w1: Vec3,
+    w2: Vec3,
+    assets: &Assets,
+    out_pts: &mut Vec<(Vec3, f32)>,
+    out_normal: &mut Vec3,
+) -> bool {
+    out_pts.clear();
+    let tri_n_raw = (w1 - w0).cross(w2 - w0);
+    let ln = tri_n_raw.len();
+    if ln < 1e-12 {
+        return false;
+    }
+    let tri_n = tri_n_raw * (1.0 / ln);
+    // 网格为单面碰撞：三角形按顶点逆时针缠绕定义外侧法线 n_face（右手定则）。
+    let n_face = tri_n;
+    let mut best_pen = 0.0f32;
+    let mut best_n = -n_face;
+
+    // ① 球体：解析球 vs 三角
+    if let Shape::Sphere { radius } = convex.shape {
+        let q = crate::world::closest_on_triangle_full(convex.pos, w0, w1, w2).0;
+        let d = convex.pos - q;
+        let dist = d.len();
+        let r = radius.max(0.0);
+        if dist < r {
+            let pen = r - dist;
+            // 法线 A(球)→B(网格)：从球心指向最近三角点
+            let n_a_to_b = if dist > 1e-9 {
+                -(d * (1.0 / dist))
+            } else {
+                -n_face
+            };
+            out_pts.push((q, pen));
+            *out_normal = n_a_to_b;
+            return true;
+        }
+        return false;
+    }
+
+    // ② 凸体特征点（表面代表点）穿到网格面背侧
+    let mut pts: Vec<Vec3> = Vec::with_capacity(48);
+    feature_points(&convex.shape, convex.pos, convex.rot, assets, &mut pts);
+    for &p in pts.iter() {
+        let plane_d = (p - w0).dot(n_face);
+        if plane_d < 0.0 {
+            // 投影落在三角形内（用最近点是否等于投影判断）
+            let closest = crate::world::closest_on_triangle_full(p, w0, w1, w2).0;
+            let proj = p - n_face * plane_d;
+            if (closest - proj).len() <= 2e-3 {
+                let pen = -plane_d;
+                if pen > best_pen {
+                    best_pen = pen;
+                    best_n = -n_face;
+                }
+                out_pts.push((p, pen));
+            }
+        }
+    }
+    // ③ 三角形顶点 / 边中点嵌入凸体内部
+    let tri_pts = [w0, w1, w2, (w0 + w1) * 0.5, (w1 + w2) * 0.5, (w2 + w0) * 0.5];
+    for &p in tri_pts.iter() {
+        let (sd, n_sdf, _) = crate::world::shape_sdf_at(&convex.shape, convex.pos, convex.rot, assets, p);
+        if sd < -1e-4 {
+            let pen = -sd;
+            if pen > best_pen {
+                best_pen = pen;
+                best_n = -n_sdf; // 从凸体指向落在其内部的网格点
+            }
+            out_pts.push((p, pen));
+        }
+    }
+    if out_pts.is_empty() {
+        return false;
+    }
+    out_pts.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out_pts.truncate(MAX_CONTACTS);
+    *out_normal = best_n;
+    true
+}
+
+/// 凸体（A）对静态三角网格（B）：BVH 遍历 + 每叶三角形走 GJK-EPA，合并为单法线流形。
+fn collide_convex_mesh(convex: &Body, mesh_body: &Body, assets: &Assets) -> Option<RawManifold> {
+    let mesh_id = match mesh_body.shape {
+        Shape::TriangleMesh { id, .. } => id,
+        _ => return None,
+    };
+    let mesh = assets.mesh(mesh_id)?;
+    let mpos = mesh_body.pos;
+    let mrot = mesh_body.rot;
+    // 凸体世界 AABB（用于遍历剪枝）
+    let ca_min = convex.aabb_min;
+    let ca_max = convex.aabb_max;
+    let mut hits: [(Vec3, f32, Vec3); MAX_CONTACTS] = [(Vec3::ZERO, 0.0, Vec3::ZERO); MAX_CONTACTS];
+    let mut hit_count = 0usize;
+    let mut best_pen = -1.0f32;
+    let mut best_normal = Vec3::new(0.0, 1.0, 0.0);
+    let mut stack: Vec<u32> = Vec::with_capacity(64);
+    stack.push(0);
+    let mut tri_pts: Vec<(Vec3, f32)> = Vec::with_capacity(4);
+    let mut tri_normal = Vec3::new(0.0, 1.0, 0.0);
+    while let Some(ni) = stack.pop() {
+        let node = mesh.nodes[ni as usize];
+        // 节点局部 AABB → 世界保守 AABB（8 角变换）
+        let mut nmin = Vec3::splat(f32::MAX);
+        let mut nmax = Vec3::splat(f32::MIN);
+        for c in 0..8 {
+            let corner = Vec3::new(
+                if c & 1 == 0 { node.min.x } else { node.max.x },
+                if c & 2 == 0 { node.min.y } else { node.max.y },
+                if c & 4 == 0 { node.min.z } else { node.max.z },
+            );
+            let w = mpos + mrot.rotate(corner);
+            nmin = nmin.min(w);
+            nmax = nmax.max(w);
+        }
+        if ca_min.x > nmax.x || ca_max.x < nmin.x || ca_min.y > nmax.y || ca_max.y < nmin.y || ca_min.z > nmax.z || ca_max.z < nmin.z {
+            continue;
+        }
+        if node.count > 0 {
+            for k in node.start..(node.start + node.count) {
+                let t = mesh.tris[k as usize];
+                let w0 = mpos + mrot.rotate(t[0]);
+                let w1 = mpos + mrot.rotate(t[1]);
+                let w2 = mpos + mrot.rotate(t[2]);
+                if collide_convex_triangle(convex, w0, w1, w2, assets, &mut tri_pts, &mut tri_normal) {
+                    for &(p, pen) in tri_pts.iter() {
+                        if pen > best_pen {
+                            best_pen = pen;
+                            best_normal = tri_normal;
+                        }
+                        if hit_count < MAX_CONTACTS {
+                            hits[hit_count] = (p, pen, tri_normal);
+                            hit_count += 1;
+                        } else {
+                            let mut mi = 0;
+                            for i in 1..MAX_CONTACTS {
+                                if hits[i].1 < hits[mi].1 {
+                                    mi = i;
+                                }
+                            }
+                            if pen > hits[mi].1 {
+                                hits[mi] = (p, pen, tri_normal);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            stack.push(node.left);
+            stack.push(node.right);
+        }
+    }
+    if hit_count == 0 {
+        return None;
+    }
+    let mut raw = RawManifold::new(best_normal);
+    for h in hits.iter().take(hit_count) {
+        raw.push(h.0, h.1);
+    }
+    Some(raw)
 }
 
 /// 胶囊体段端点（世界坐标）：局部 Y 轴方向 ±half_height。

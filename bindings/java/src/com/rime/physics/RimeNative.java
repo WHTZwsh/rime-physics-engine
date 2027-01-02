@@ -279,4 +279,56 @@ final class RimeNative {
     static native float getFieldCutoff(long world);
 
     static native boolean lastStepDtClamped(long world);
+
+    // ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============
+
+    static native int addCylinder(long world, float radius, float halfHeight, float density,
+                                  float x, float y, float z, float qw, float qx, float qy, float qz, int kind);
+
+    static native int addHullAsset(long world, float[] pointsXyz, int count);
+
+    static native int addHull(long world, int hullId, float density,
+                              float x, float y, float z, float qw, float qx, float qy, float qz, int kind);
+
+    static native int addMeshAsset(long world, float[] verticesXyz, int vertexCount, int[] indices, int indexCount);
+
+    static native int addMesh(long world, int meshId,
+                              float x, float y, float z, float qw, float qx, float qy, float qz, int kind);
+
+    /** 每部件 11 个 float：[类型, a, b, c, px, py, pz, qw, qx, qy, qz]；类型 0球 1盒 2胶囊 3圆柱 4凸包 */
+    static native int addCompoundAsset(long world, float[] parts, int count);
+
+    static native int addCompound(long world, int compId,
+                                  float halfx, float halfy, float halfz, float density,
+                                  float x, float y, float z, float qw, float qx, float qy, float qz, int kind);
+
+    static native int addHingeJoint(long world, int a, int b,
+                                    float lax, float lay, float laz,
+                                    float lbx, float lby, float lbz,
+                                    float ax, float ay, float az);
+
+    static native boolean configureHinge(long world, int handle, boolean limitEnabled, float minAngle, float maxAngle,
+                                         boolean motorEnabled, float motorSpeed, float motorMaxTorque);
+
+    static native boolean removeHingeJoint(long world, int handle);
+
+    static native int hingeJointCount(long world);
+
+    static native int addSliderJoint(long world, int a, int b,
+                                     float lax, float lay, float laz,
+                                     float lbx, float lby, float lbz,
+                                     float ax, float ay, float az);
+
+    static native boolean configureSlider(long world, int handle, boolean limitEnabled, float minPos, float maxPos,
+                                          boolean motorEnabled, float motorSpeed, float motorMaxForce);
+
+    static native boolean removeSliderJoint(long world, int handle);
+
+    static native int sliderJointCount(long world);
+
+    static native void setParallel(long world, boolean enabled, int threads);
+
+    static native void rebase(long world, float x, float y, float z);
+
+    static native int debugLines(long world, float[] out, int capFloats);
 }

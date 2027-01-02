@@ -267,6 +267,46 @@ def _configure_v9(lib):
     lib.rime_world_last_step_dt_clamped.restype = c_uint32
     lib.rime_world_last_step_dt.argtypes = [c_void_p, pf]
 
+
+
+def _configure_v10(lib):
+    c_void_p = ctypes.c_void_p
+    c_float = ctypes.c_float
+    c_uint32 = ctypes.c_uint32
+    pf = ctypes.POINTER(c_float)
+    lib.rime_world_add_cylinder.argtypes = [c_void_p, c_float, c_float, c_float, c_float, c_float, c_float,
+                                            c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_cylinder.restype = c_uint32
+    lib.rime_world_add_hull_asset.argtypes = [c_void_p, pf, c_uint32]
+    lib.rime_world_add_hull_asset.restype = c_uint32
+    lib.rime_world_add_hull.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float, c_float,
+                                        c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_hull.restype = c_uint32
+    lib.rime_world_add_mesh_asset.argtypes = [c_void_p, pf, c_uint32, ctypes.POINTER(c_uint32), c_uint32]
+    lib.rime_world_add_mesh_asset.restype = c_uint32
+    lib.rime_world_add_mesh.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float,
+                                        c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_mesh.restype = c_uint32
+    lib.rime_world_add_compound_asset.argtypes = [c_void_p, pf, c_uint32]
+    lib.rime_world_add_compound_asset.restype = c_uint32
+    lib.rime_world_add_compound.argtypes = [c_void_p, c_uint32, c_float, c_float, c_float, c_float,
+                                            c_float, c_float, c_float, c_float, c_float, c_float, c_float, c_uint32]
+    lib.rime_world_add_compound.restype = c_uint32
+    for name in ("rime_world_add_hinge_joint", "rime_world_add_slider_joint"):
+        fn = getattr(lib, name)
+        fn.argtypes = [c_void_p, c_uint32, c_uint32] + [c_float] * 9
+        fn.restype = c_uint32
+    lib.rime_world_configure_hinge.argtypes = [c_void_p, c_uint32, c_uint32, c_float, c_float,
+                                               c_uint32, c_float, c_float]
+    lib.rime_world_configure_hinge.restype = c_uint32
+    lib.rime_world_configure_slider.argtypes = [c_void_p, c_uint32, c_uint32, c_float, c_float,
+                                                c_uint32, c_float, c_float]
+    lib.rime_world_configure_slider.restype = c_uint32
+    lib.rime_world_set_parallel.argtypes = [c_void_p, c_uint32, c_uint32]
+    lib.rime_world_rebase.argtypes = [c_void_p, c_float, c_float, c_float]
+    lib.rime_world_debug_lines.argtypes = [c_void_p, pf, c_uint32]
+    lib.rime_world_debug_lines.restype = c_uint32
+
 def _configure(lib):
     c_void_p = ctypes.c_void_p
     c_float = ctypes.c_float
@@ -470,6 +510,7 @@ def load_library(path=None):
     lib = ctypes.CDLL(path or _find_library())
     _configure(lib)
     _configure_v9(lib)
+    _configure_v10(lib)
     if path is None:
         _lib = lib
     return lib
@@ -840,6 +881,79 @@ class World:
 
     def last_step_dt_clamped(self):
         return bool(self._lib.rime_world_last_step_dt_clamped(self._p()))
+
+
+    # ============ 1.0.0：完整形状族 / 铰链滑动关节 / 并行 / 调试 ============
+    def add_cylinder(self, radius, half_height, density, x, y, z,
+                     quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_DYNAMIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_cylinder(self._p(), radius, half_height, density,
+                                                 x, y, z, qw, qx, qy, qz, kind)
+
+    def add_hull_asset(self, points):
+        arr = (ctypes.c_float * (len(points) * 3))()
+        for i, p in enumerate(points):
+            arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2] = p[0], p[1], p[2]
+        return self._lib.rime_world_add_hull_asset(self._p(), arr, len(points))
+
+    def add_hull(self, hull_id, density, x, y, z, quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_DYNAMIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_hull(self._p(), hull_id, density, x, y, z, qw, qx, qy, qz, kind)
+
+    def add_mesh_asset(self, vertices, indices):
+        varr = (ctypes.c_float * len(vertices))(*vertices)
+        iarr = (ctypes.c_uint32 * len(indices))(*indices)
+        return self._lib.rime_world_add_mesh_asset(self._p(), varr, len(vertices) // 3, iarr, len(indices))
+
+    def add_mesh(self, mesh_id, x=0.0, y=0.0, z=0.0, quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_STATIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_mesh(self._p(), mesh_id, x, y, z, qw, qx, qy, qz, kind)
+
+    def add_compound_asset(self, parts):
+        flat = []
+        for typ, a, b, c, px, py, pz, qw, qx, qy, qz in parts:
+            flat.extend([typ, a, b, c, px, py, pz, qw, qx, qy, qz])
+        arr = (ctypes.c_float * len(flat))(*flat)
+        return self._lib.rime_world_add_compound_asset(self._p(), arr, len(parts))
+
+    def add_compound(self, comp_id, half, density, x, y, z,
+                     quaternion=(1.0, 0.0, 0.0, 0.0), kind=RIME_DYNAMIC):
+        qw, qx, qy, qz = quaternion
+        return self._lib.rime_world_add_compound(self._p(), comp_id, half[0], half[1], half[2],
+                                                 density, x, y, z, qw, qx, qy, qz, kind)
+
+    def add_hinge_joint(self, a, b, local_a, local_b, axis):
+        return self._lib.rime_world_add_hinge_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2], axis[0], axis[1], axis[2])
+
+    def configure_hinge(self, handle, limit_enabled=False, min_angle=0.0, max_angle=0.0,
+                        motor_enabled=False, motor_speed=0.0, motor_max_torque=0.0):
+        return bool(self._lib.rime_world_configure_hinge(
+            self._p(), handle, 1 if limit_enabled else 0, min_angle, max_angle,
+            1 if motor_enabled else 0, motor_speed, motor_max_torque))
+
+    def add_slider_joint(self, a, b, local_a, local_b, axis):
+        return self._lib.rime_world_add_slider_joint(
+            self._p(), a, b, local_a[0], local_a[1], local_a[2],
+            local_b[0], local_b[1], local_b[2], axis[0], axis[1], axis[2])
+
+    def configure_slider(self, handle, limit_enabled=False, min_pos=0.0, max_pos=0.0,
+                         motor_enabled=False, motor_speed=0.0, motor_max_force=0.0):
+        return bool(self._lib.rime_world_configure_slider(
+            self._p(), handle, 1 if limit_enabled else 0, min_pos, max_pos,
+            1 if motor_enabled else 0, motor_speed, motor_max_force))
+
+    def set_parallel(self, enabled, threads=0):
+        self._lib.rime_world_set_parallel(self._p(), 1 if enabled else 0, threads)
+
+    def rebase(self, origin):
+        self._lib.rime_world_rebase(self._p(), origin[0], origin[1], origin[2])
+
+    def debug_lines(self, cap=4096):
+        arr = (ctypes.c_float * cap)()
+        n = self._lib.rime_world_debug_lines(self._p(), arr, cap)
+        return [tuple(arr[i:i + 6]) for i in range(0, n - 5, 6)]
 
     # 0.7.0: 真实物理场、材料库与弹簧关节
     def _world_vec(self, fn):

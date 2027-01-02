@@ -2,6 +2,17 @@ use crate::material::MaterialPreset;
 use crate::math::{Mat3, Quat, Vec3};
 use crate::shape::Shape;
 
+/// 旋转后的 AABB 半界（局部对称盒 half 经旋转投影）。
+#[inline]
+fn rot_extent(rot: Quat, h: Vec3) -> Vec3 {
+    let r = rot.to_mat3().abs();
+    Vec3::new(
+        r.m[0][0] * h.x + r.m[0][1] * h.y + r.m[0][2] * h.z,
+        r.m[1][0] * h.x + r.m[1][1] * h.y + r.m[1][2] * h.z,
+        r.m[2][0] * h.x + r.m[2][1] * h.y + r.m[2][2] * h.z,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyKind {
     Dynamic = 0,
@@ -155,21 +166,19 @@ impl Body {
     pub fn update_aabb(&mut self) {
         let ext = match self.shape {
             Shape::Sphere { radius } => Vec3::splat(radius.abs()),
-            Shape::Box { half } => {
-                let r = self.rot.to_mat3().abs();
-                let h = half.abs();
-                Vec3::new(
-                    r.m[0][0] * h.x + r.m[0][1] * h.y + r.m[0][2] * h.z,
-                    r.m[1][0] * h.x + r.m[1][1] * h.y + r.m[1][2] * h.z,
-                    r.m[2][0] * h.x + r.m[2][1] * h.y + r.m[2][2] * h.z,
-                )
-            }
+            Shape::Box { half } => rot_extent(self.rot, half.abs()),
             Shape::Capsule { radius, half_height } => {
                 // 胶囊沿局部 Y 轴：任意方向 i 上的投影上界为 half_height*|axisY_i| + radius。
                 let col_y = self.rot.to_mat3().col(1);
                 let rr = radius.abs();
                 let h = half_height.abs();
                 Vec3::new(col_y.x.abs() * h + rr, col_y.y.abs() * h + rr, col_y.z.abs() * h + rr)
+            }
+            Shape::Cylinder { radius, half_height } => {
+                rot_extent(self.rot, Vec3::new(radius.abs(), half_height.abs(), radius.abs()))
+            }
+            Shape::ConvexHull { half, .. } | Shape::TriangleMesh { half, .. } | Shape::Compound { half, .. } => {
+                rot_extent(self.rot, half.abs() + Vec3::splat(1e-4))
             }
         };
         self.aabb_min = self.pos - ext;

@@ -3,10 +3,11 @@ use crate::joint::JointInfo;
 use crate::material::MaterialPreset;
 use crate::math::{Quat, Vec3};
 use crate::optimizer;
+use crate::shape::Shape;
 use crate::spring::SpringInfo;
 use crate::world::{ContactInfo, World};
 
-static VERSION: &[u8] = b"0.9.0\0";
+static VERSION: &[u8] = b"1.0.0\0";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1107,7 +1108,7 @@ pub unsafe extern "C" fn rime_body_kinetic_energy(w: *mut World, id: u32) -> f32
 /// 引擎 C ABI 版本号：0.9.x 返回 9。小版本内保持向后兼容。
 #[no_mangle]
 pub extern "C" fn rime_abi_version() -> u32 {
-    9
+    10
 }
 
 #[no_mangle]
@@ -1432,5 +1433,355 @@ pub unsafe extern "C" fn rime_world_last_step_dt(w: *mut World, out: *mut f32) {
         if let (Some(wd), false) = (world(w), out.is_null()) {
             *out = wd.last_step_dt;
         }
+    })
+}
+
+
+// ============ v1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_cylinder(
+    w: *mut World,
+    radius: f32,
+    half_height: f32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_cylinder(
+            radius,
+            half_height,
+            density,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_hull_asset(w: *mut World, points_xyz: *const f32, count: u32) -> u32 {
+    if points_xyz.is_null() || count == 0 || count > 4096 {
+        return 0;
+    }
+    guarded(|| {
+        let data = std::slice::from_raw_parts(points_xyz, count as usize * 3);
+        let mut pts = Vec::with_capacity(count as usize);
+        for c in data.chunks_exact(3) {
+            pts.push(Vec3::new(c[0], c[1], c[2]));
+        }
+        match world(w) {
+            Some(wd) => wd.add_hull_asset(&pts),
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_hull(
+    w: *mut World,
+    hull_id: u32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_hull(
+            hull_id,
+            density,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_mesh_asset(
+    w: *mut World,
+    vertices_xyz: *const f32,
+    vertex_count: u32,
+    indices: *const u32,
+    index_count: u32,
+) -> u32 {
+    if vertices_xyz.is_null() || indices.is_null() || vertex_count == 0 || index_count == 0 {
+        return 0;
+    }
+    guarded(|| {
+        let verts = std::slice::from_raw_parts(vertices_xyz, vertex_count as usize * 3);
+        let idx = std::slice::from_raw_parts(indices, index_count as usize);
+        match world(w) {
+            Some(wd) => wd.add_mesh_asset(verts, idx),
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_mesh(
+    w: *mut World,
+    mesh_id: u32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_mesh(
+            mesh_id,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    })
+}
+
+/// 复合形状资产：每部件 11 个 float = [类型, a, b, c, px, py, pz, qw, qx, qy, qz]。
+/// 类型：0=球(a=r)、1=盒(a,b,c=half)、2=胶囊(a=r,b=hh)、3=圆柱(a=r,b=hh)、4=凸包(a=id)。
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_compound_asset(w: *mut World, parts: *const f32, count: u32) -> u32 {
+    if parts.is_null() || count == 0 || count > 64 {
+        return 0;
+    }
+    guarded(|| {
+        let data = std::slice::from_raw_parts(parts, count as usize * 11);
+        let mut list = Vec::with_capacity(count as usize);
+        for p in data.chunks_exact(11) {
+            let shape = match p[0] as u32 {
+                0 => Shape::Sphere { radius: p[1] },
+                1 => Shape::Box { half: Vec3::new(p[1], p[2], p[3]) },
+                2 => Shape::Capsule { radius: p[1], half_height: p[2] },
+                3 => Shape::Cylinder { radius: p[1], half_height: p[2] },
+                4 => {
+                    let id = p[1] as u32;
+                    let half = match world(w).and_then(|wd| wd.assets.hull(id).map(|h| h.half)) {
+                        Some(h) => h,
+                        None => return 0,
+                    };
+                    Shape::ConvexHull { id, half }
+                }
+                _ => return 0,
+            };
+            list.push((
+                shape,
+                Vec3::new(p[4], p[5], p[6]),
+                Quat::new(p[7], p[8], p[9], p[10]),
+            ));
+        }
+        match world(w) {
+            Some(wd) => wd.add_compound_asset(&list),
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_compound(
+    w: *mut World,
+    comp_id: u32,
+    halfx: f32,
+    halfy: f32,
+    halfz: f32,
+    density: f32,
+    px: f32,
+    py: f32,
+    pz: f32,
+    qw: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    kind: u32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_compound(
+            comp_id,
+            Vec3::new(halfx, halfy, halfz),
+            density,
+            Vec3::new(px, py, pz),
+            Quat::new(qw, qx, qy, qz),
+            BodyKind::from_u32(kind),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_hinge_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+    ax: f32,
+    ay: f32,
+    az: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_hinge_joint(
+            a,
+            b,
+            Vec3::new(lax, lay, laz),
+            Vec3::new(lbx, lby, lbz),
+            Vec3::new(ax, ay, az),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_configure_hinge(
+    w: *mut World,
+    handle: u32,
+    limit_enabled: u32,
+    min_angle: f32,
+    max_angle: f32,
+    motor_enabled: u32,
+    motor_speed: f32,
+    motor_max_torque: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.configure_hinge(
+            handle,
+            limit_enabled != 0,
+            min_angle,
+            max_angle,
+            motor_enabled != 0,
+            motor_speed,
+            motor_max_torque,
+        ) as u32,
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_hinge_joint(w: *mut World, handle: u32) -> u32 {
+    guarded(|| world(w).map(|wd| wd.remove_hinge_joint(handle) as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_hinge_joint_count(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.hinge_joint_count() as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_add_slider_joint(
+    w: *mut World,
+    a: u32,
+    b: u32,
+    lax: f32,
+    lay: f32,
+    laz: f32,
+    lbx: f32,
+    lby: f32,
+    lbz: f32,
+    ax: f32,
+    ay: f32,
+    az: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.add_slider_joint(
+            a,
+            b,
+            Vec3::new(lax, lay, laz),
+            Vec3::new(lbx, lby, lbz),
+            Vec3::new(ax, ay, az),
+        ),
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_configure_slider(
+    w: *mut World,
+    handle: u32,
+    limit_enabled: u32,
+    min_pos: f32,
+    max_pos: f32,
+    motor_enabled: u32,
+    motor_speed: f32,
+    motor_max_force: f32,
+) -> u32 {
+    guarded(|| match world(w) {
+        Some(wd) => wd.configure_slider(
+            handle,
+            limit_enabled != 0,
+            min_pos,
+            max_pos,
+            motor_enabled != 0,
+            motor_speed,
+            motor_max_force,
+        ) as u32,
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_remove_slider_joint(w: *mut World, handle: u32) -> u32 {
+    guarded(|| world(w).map(|wd| wd.remove_slider_joint(handle) as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_slider_joint_count(w: *mut World) -> u32 {
+    guarded(|| world(w).map(|wd| wd.slider_joint_count() as u32).unwrap_or(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_set_parallel(w: *mut World, enabled: u32, threads: u32) {
+    guarded(|| {
+        if let Some(wd) = world(w) {
+            wd.parallel_enabled = enabled != 0;
+            wd.parallel_threads = threads;
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_rebase(w: *mut World, x: f32, y: f32, z: f32) {
+    guarded(|| {
+        if let Some(wd) = world(w) {
+            wd.rebase(Vec3::new(x, y, z));
+        }
+    })
+}
+
+/// 调试线框：写入线段端点（每 6 个 f32 一条线）。返回写入的 float 数；容量不足时截断。
+#[no_mangle]
+pub unsafe extern "C" fn rime_world_debug_lines(w: *mut World, out: *mut f32, cap_floats: u32) -> u32 {
+    if out.is_null() || cap_floats == 0 {
+        return 0;
+    }
+    guarded(|| match world(w) {
+        Some(wd) => {
+            let mut lines: Vec<f32> = Vec::with_capacity(1024);
+            wd.debug_lines(&mut lines);
+            let n = lines.len().min(cap_floats as usize);
+            std::ptr::copy_nonoverlapping(lines.as_ptr(), out, n);
+            n as u32
+        }
+        None => 0,
     })
 }

@@ -587,6 +587,98 @@ public final class RimeWorld implements AutoCloseable {
 
     public boolean lastStepDtClamped() { return RimeNative.lastStepDtClamped(p()); }
 
+    // ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============
+
+    public int addCylinder(float radius, float halfHeight, float density, float x, float y, float z, int kind) {
+        return addCylinder(radius, halfHeight, density, x, y, z, 1f, 0f, 0f, 0f, kind);
+    }
+
+    public int addCylinder(float radius, float halfHeight, float density, float x, float y, float z,
+                           float qw, float qx, float qy, float qz, int kind) {
+        return RimeNative.addCylinder(p(), radius, halfHeight, density, x, y, z, qw, qx, qy, qz, kind);
+    }
+
+    public int addHullAsset(float[] pointsXyz) {
+        return RimeNative.addHullAsset(p(), pointsXyz, pointsXyz.length / 3);
+    }
+
+    public int addHull(int hullId, float density, float x, float y, float z, int kind) {
+        return addHull(hullId, density, x, y, z, 1f, 0f, 0f, 0f, kind);
+    }
+
+    public int addHull(int hullId, float density, float x, float y, float z,
+                       float qw, float qx, float qy, float qz, int kind) {
+        return RimeNative.addHull(p(), hullId, density, x, y, z, qw, qx, qy, qz, kind);
+    }
+
+    public int addMeshAsset(float[] verticesXyz, int[] indices) {
+        return RimeNative.addMeshAsset(p(), verticesXyz, verticesXyz.length / 3, indices, indices.length);
+    }
+
+    public int addMesh(int meshId, float x, float y, float z, int kind) {
+        return addMesh(meshId, x, y, z, 1f, 0f, 0f, 0f, kind);
+    }
+
+    public int addMesh(int meshId, float x, float y, float z,
+                       float qw, float qx, float qy, float qz, int kind) {
+        return RimeNative.addMesh(p(), meshId, x, y, z, qw, qx, qy, qz, kind);
+    }
+
+    /** parts 每 11 个 float：[类型, a, b, c, px, py, pz, qw, qx, qy, qz]；类型 0球 1盒 2胶囊 3圆柱 4凸包。 */
+    public int addCompoundAsset(float[] parts) {
+        return RimeNative.addCompoundAsset(p(), parts, parts.length / 11);
+    }
+
+    public int addCompound(int compId, float hx, float hy, float hz, float density,
+                           float x, float y, float z, int kind) {
+        return addCompound(compId, hx, hy, hz, density, x, y, z, 1f, 0f, 0f, 0f, kind);
+    }
+
+    public int addCompound(int compId, float hx, float hy, float hz, float density,
+                           float x, float y, float z,
+                           float qw, float qx, float qy, float qz, int kind) {
+        return RimeNative.addCompound(p(), compId, hx, hy, hz, density, x, y, z, qw, qx, qy, qz, kind);
+    }
+
+    public int addHingeJoint(int a, int b, float lax, float lay, float laz,
+                             float lbx, float lby, float lbz, float ax, float ay, float az) {
+        return RimeNative.addHingeJoint(p(), a, b, lax, lay, laz, lbx, lby, lbz, ax, ay, az);
+    }
+
+    public boolean configureHinge(int handle, boolean limitEnabled, float minAngle, float maxAngle,
+                                  boolean motorEnabled, float motorSpeed, float motorMaxTorque) {
+        return RimeNative.configureHinge(p(), handle, limitEnabled, minAngle, maxAngle,
+                motorEnabled, motorSpeed, motorMaxTorque);
+    }
+
+    public boolean removeHingeJoint(int handle) { return RimeNative.removeHingeJoint(p(), handle); }
+    public int hingeJointCount() { return RimeNative.hingeJointCount(p()); }
+
+    public int addSliderJoint(int a, int b, float lax, float lay, float laz,
+                              float lbx, float lby, float lbz, float ax, float ay, float az) {
+        return RimeNative.addSliderJoint(p(), a, b, lax, lay, laz, lbx, lby, lbz, ax, ay, az);
+    }
+
+    public boolean configureSlider(int handle, boolean limitEnabled, float minPos, float maxPos,
+                                   boolean motorEnabled, float motorSpeed, float motorMaxForce) {
+        return RimeNative.configureSlider(p(), handle, limitEnabled, minPos, maxPos,
+                motorEnabled, motorSpeed, motorMaxForce);
+    }
+
+    public boolean removeSliderJoint(int handle) { return RimeNative.removeSliderJoint(p(), handle); }
+    public int sliderJointCount() { return RimeNative.sliderJointCount(p()); }
+
+    public void setParallel(boolean enabled, int threads) { RimeNative.setParallel(p(), enabled, threads); }
+
+    public void rebase(float x, float y, float z) { RimeNative.rebase(p(), x, y, z); }
+
+    /** 调试线框：返回扁平 float 数组，每 6 个 float 一条线段（x1,y1,z1,x2,y2,z2）。 */
+    public float[] debugLines(int capFloats) {
+        float[] buf = new float[Math.max(6, capFloats)];
+        int n = RimeNative.debugLines(p(), buf, buf.length);
+        return java.util.Arrays.copyOf(buf, n);
+    }
+
     @Override
     public void close() {
         if (ptr != 0) {

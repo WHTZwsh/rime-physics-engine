@@ -2,11 +2,11 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`0.9.0`
+- 版本：`1.0.0`
 - 许可证：MIT
-- 核心动态库体积：约 **400 KB**（Linux x86_64，`-O3 + LTO + strip`）；Android arm64-v8a 的 JNI 库约 **1.16 MB**
-- Rust 核心 0 个第三方 crate，`cargo build --release` 约 1 秒；63 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化与新增定律测试全部通过
-- 多语言绑定全量同步：Rust API、C ABI（140 个导出函数）、C++ RAII、Python `ctypes`、Java/JNI（含 Android）、Lua 5.4
+- 核心动态库体积：约 **800 KB**（Linux x86_64，`-O3 + LTO + strip`）
+- Rust 核心 0 个第三方 crate，增量 `cargo build --release` 约 1 秒（全量约 5 秒）；121 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化 / 凸体形状族 / 关节 / 确定性并行测试全部通过
+- 多语言绑定全量同步：Rust API、C ABI（177 个导出函数）、C++ RAII、Python `ctypes`、Java/JNI（含 Android）、Lua 5.4
 
 ---
 
@@ -14,18 +14,19 @@
 
 | 模块 | 实现 |
 | --- | --- |
-| 刚体 | 球体 `Sphere`、长方体 `Box`；动态 / 静态 / 运动学（Kinematic）三类刚体 |
+| 刚体 | 形状族：球 `Sphere`、盒 `Box`、胶囊 `Capsule`、圆柱 `Cylinder`、凸包 `ConvexHull`（点集资产）、三角网格 `TriangleMesh`（BVH 资产，静态/运动学）、复合 `Compound`（≤ 64 个凸体部件）；动态 / 静态 / 运动学（Kinematic）三类刚体 |
 | 动力学 | 半隐式（辛）欧拉积分、重力、外力 / 力矩、线 / 角阻尼、世界空间惯量张量 |
-| 碰撞检测 | 球-球；球-盒（面区域与 Voronoi 区域最近点）；盒-盒（15 轴 SAT + 参考面/入射面 Sutherland–Hodgman 裁剪 + 棱-棱最近点） |
+| 碰撞检测 | 旧解析快路径：球-球；球-盒（面区域与 Voronoi 区域最近点）；盒-盒（15 轴 SAT + 参考面/入射面 Sutherland–Hodgman 裁剪 + 棱-棱最近点）；胶囊全对（0.9）。1.0 通用凸体管线：GJK 距离 / 相交判定 + EPA 穿透深度（任意凸体对：圆柱 / 凸包 / 凸体部件），多点流形（表面特征点 SDF 判据，最多 4 点 + 面积缩减）；凸体 vs 静态三角网格：BVH 剪枝 + 解析凸体-三角形碰撞（顶点 / 边中点嵌入 + 面穿透，单面 CCW 法线） |
 | 连续碰撞检测（CCD） | 扫掠球对球体（解析二次方程）与旋转盒体（局部 SDF + 膨胀 AABB slab + 固定次数粗扫/二分）；按首次 TOI 递归切分子步，高速小球不穿透薄壁 |
 | 宽相 | 沿 X 轴的 Sweep-and-Prune（按 AABB 最小 x 排序后扫描，确定性顺序），O(n log n + k) |
 | 约束求解 | 顺序冲量（Sequential Impulses）求解法向与双切向库仑摩擦；静 / 动摩擦分离与滚动阻力；恢复系数偏置；分裂冲量（Split Impulse）位置修正；热启动（Warm Starting，按法线 + 接触质心匹配上一子步冲量），可在运行时通过 C ABI / 各语言绑定开关 |
-| 关节 | 距离关节（刚性与柔度 + 阻尼、锚点局部坐标、warm starting、Baumgarte 稳定）；弹簧-阻尼关节（胡克定律 + 三次非线性硬化 + 粘性阻尼 + 断裂距离）；删除刚体自动失效相关关节 |
+| 关节 | 距离关节（刚性与柔度 + 阻尼、锚点局部坐标、warm starting、Baumgarte 稳定）；弹簧-阻尼关节（胡克定律 + 三次非线性硬化 + 粘性阻尼 + 断裂距离）；固定关节 / 球窝关节（0.9）；**铰链 Hinge**（锚点 + 轴、角度限位、角速度马达与最大力矩）与**滑动 Slider**（沿轴平移、行程限位、速度马达与最大推力、旋转全锁）（1.0）；删除刚体自动失效相关关节 |
 | 休眠 | 速度阈值 + 时间阈值自动休眠，动态 / 运动学刚体接触唤醒；关闭休眠时立即唤醒全部休眠刚体 |
 | 物理定律 | 万有引力（N 体平方反比）、库仑力与洛伦兹力、二次空气阻力、阿基米德浮力；距离关节柔度提供胡克弹性；默认全部关闭，旧场景行为不变 |
 | 真实世界物理（0.7.0） | 12 种真实材料预设；Stribeck 摩擦曲线与塑性冲击恢复阈值；风场、空气粘滞、指数大气密度、Stokes 阻力、马格努斯效应；流体流动 / 粘滞 / 附加质量；旋转参考系科里奥利力与离心力；固定子步；全部默认关闭或为 0，旧场景行为完全不变 |
 | 动作优化与 5 个新定律（0.8.0） | CFL 自适应子步；解析粘性积分与隐式二次阻力稳定；欧拉刚体旋转方程与角动量守恒（RK4 姿态积分）；伯努利压差升力；理想气体状态方程温度修正空气密度；牛顿冷却定律与斯特藩-玻尔兹曼热辐射；动能感知休眠、速度上限与非有限值守卫；全部默认关闭或为 0，旧场景行为完全不变 |
 | 胶囊体与刚性关节（0.9.0） | `Shape::Capsule`（精确体积/惯量解析，全对窄相：球/盒/胶囊互碰、射线/点查询/CCD 扫掠目标端）；`FixedJoint`（三点锚点 + 连续四元数误差角修正锁定相对位姿）与 `BallSocketJoint`（锚点对齐自由旋转）；多命中 `raycast_all`、精确 `overlap_sphere` / `overlap_aabb`；碰撞事件 begin/end 流（`EventInfo`）；世界快照 `snapshot/restore`（含热启动缓存与 SAP 顺序，恢复后逐位继续模拟）；时间相干增量 SAP 宽相、热启动二分匹配、CCD 扫掠 AABB 预筛、场力距离截断、`dt` 钳制诊断、每子步位置/旋转校正限幅；FFI 关键入口 `catch_unwind` 守卫与 `rime_abi_version()`；多平台 CI 与随机压力测试 |
+| 1.0.0 新能力 | GJK/EPA 通用凸体窄相与形状族（圆柱 / 凸包 / 三角网格 / 复合）；静态三角网格 BVH 资产；铰链与滑动关节（限位 / 马达）；接触岛屿分解 + 可选标准线程并行（`set_parallel`，与串行逐位一致）；快照 v4 含形状资产（凸包 / 网格 / 复合）可完整回放；调试线框 `debug_lines`；世界原点重定位 `rebase` |
 | 事件 | 每个子步记录“新接触对”事件（法向 / 切向冲量、接触点、法线）；步末提供接触快照 |
 | 空间查询（0.6.0） | 射线投射（raycast，球解析 + 盒 slab，返回命中体 / 距离 / 点 / 表面外法线）、点查询（有符号距离，外部为正内部为负）；起点位于体内时 t=0、法线朝外 |
 | 传感器与过滤（0.6.0） | 传感器刚体（sensor，只报接触事件不产生碰撞响应）；碰撞过滤（group / mask 双向掩码，默认全通过）；`rime_body_get_aabb` 查询世界空间包围盒 |
@@ -49,15 +50,17 @@ rime-physics-engine/
 │   ├── shape.rs      Shape 与体积、转动惯量
 │   ├── material.rs   12 种真实材料预设与几何投影（0.7.0）
 │   ├── body.rs       刚体状态与变换
-│   ├── collide.rs    窄相：球-球 / 球-盒 / 盒-盒 SAT + 裁剪
-│   ├── ccd.rs        连续碰撞检测：扫掠球对球 / 旋转盒
+│   ├── collide.rs    窄相：解析快路径 + GJK/EPA 通用凸体 / 复合 / 凸体-三角网格解析
+│   ├── gjk.rs        通用 GJK 距离与相交 + EPA 穿透深度、单纯形 / 四面体最近点（1.0.0）
+│   ├── assets.rs     形状资产：凸包点集、三角网格 + BVH、复合部件表、支撑函数（1.0.0）
+│   ├── ccd.rs        连续碰撞检测：扫掠球对球 / 旋转盒 / 胶囊 / 圆柱
 │   ├── joint.rs      距离关节约束
 │   ├── spring.rs     弹簧-阻尼关节（0.7.0）
 │   ├── optimizer.rs  移动实体动作优化：CFL 子步、解析阻力积分、角动量积分（0.8.0）
-│   ├── snapshot.rs   世界快照序列化/恢复：刚体/关节/弹簧/参数/热启动缓存（0.9.0）
+│   ├── snapshot.rs   世界快照序列化/恢复（v4）：资产/刚体/关节/弹簧/参数/热启动缓存（0.9.0 → 1.0.0）
 │   ├── thermal.rs    牛顿冷却、斯特藩-玻尔兹曼辐射与理想气体密度（0.8.0）
 │   ├── world.rs      世界、宽相、求解器、休眠、事件、真实物理场
-│   ├── ffi.rs        C ABI 导出（140 个函数）
+│   ├── ffi.rs        C ABI 导出（177 个函数）
 │   └── lib.rs
 ├── include/
 │   ├── rime.h        C 头文件（唯一 ABI 契约）
@@ -67,11 +70,14 @@ rime-physics-engine/
 │   ├── java/src/com/rime/physics/{RimeNative,RimeWorld,RimeContact,RimeJoint,RimeSpringInfo}.java
 │   ├── java/native/rime_jni.cpp
 │   ├── java/test/RimeDemo.java
-│   └── lua/rime_lua.c, example_bounce.lua
+│   └── lua/rime_lua.c, example_bounce.lua, example_v9.lua, example_v10.lua
 ├── examples/
 │   ├── c/bounce.c, bench.c
 │   └── cpp/demo.cpp
-├── tests/physics.rs, algorithms.rs, laws.rs, features.rs, realism.rs, optimization.rs
+├── tests/
+│   ├── physics.rs, algorithms.rs, laws.rs, features.rs, realism.rs, optimization.rs
+│   ├── capsule.rs, joints_v9.rs, queries_v9.rs, snapshot_v9.rs, stress_v9.rs（0.9.0）
+│   └── gjk_v10.rs, shapes_v10.rs, joints_v10.rs, parallel_v10.rs, snapshot_v10.rs（1.0.0）
 └── Makefile
 ```
 
@@ -198,7 +204,18 @@ rime-physics-engine/
 - **刚性关节**：`FixedJoint` 以 3 组点对锚点约束 + 连续四元数误差角速度修正锁定相对位姿（创建时记录 `ref_rel = qa⁻¹qb`）；`BallSocketJoint` 单锚点对齐、允许自由旋转。两者均使用顺序冲量 + Baumgarte 稳定，位置/旋转校正限幅在每子步 0.2 m / 0.15 rad，防止病态初始误差引发爆炸；误差表示采用 `2·sign(w)·v(q_err)` 的连续向量（避开轴角在 ±π 的不稳定区）。
 - **场景查询**：`raycast_all`（全命中、按距离升序）、`overlap_sphere`（形状 SDF ≤ r 的精确判定）、`overlap_aabb`（宽相级）；传感器事件升级为 begin/end 双事件流 `EventInfo`（end 只带刚体对），接触保持判定去除位置校正过冲导致的单帧抖动 spam。
 - **快照序列化**：`World::snapshot() -> Vec<u8>` / `restore(&data) -> bool`，编码全部刚体（含自定义参数位级状态）、距离/刚性/弹簧关节、世界参数、热启动接触缓存与 SAP 有序索引；restore 校验魔数与格式、失败不破坏现有世界，恢复后与源世界逐位一致地继续模拟（网络回滚与回放的确定性基石）。
-- **性能与鲁棒性**：宽相改为时间相干增量 SAP（插入排序 + 逆序回退），热启动匹配按刚体对排序后二分查找（O(M²) → O(log M)），CCD 增加扫掠 AABB 预筛，牛顿引力/库仑力支持 `field_cutoff` 距离截断；`dt` 钳制通过 `last_step_dt_clamped / last_step_dt` 显式暴露；通用非有限速度守卫与 setter 防御（NaN/Inf 注入被拦截）；FFI 关键入口 `catch_unwind` 守卫、`rime_abi_version()`，C ABI 版本承诺 `0.9.x = 9`。
+- **性能与鲁棒性**：宽相改为时间相干增量 SAP（插入排序 + 逆序回退），热启动匹配按刚体对排序后二分查找（O(M²) → O(log M)），CCD 增加扫掠 AABB 预筛，牛顿引力/库仑力支持 `field_cutoff` 距离截断；`dt` 钳制通过 `last_step_dt_clamped / last_step_dt` 显式暴露；通用非有限速度守卫与 setter 防御（NaN/Inf 注入被拦截）；FFI 关键入口 `catch_unwind` 守卫、`rime_abi_version()`，C ABI 版本承诺 `1.0.x = 10`。
+
+### 3.12 通用凸体管线、完整形状族、关节家族与确定性并行（1.0.0）
+
+- **GJK / EPA 通用凸体窄相**（`src/gjk.rs`）：以两个支撑函数闭包为输入。GJK 从单点初始化，沿支撑点方向迭代返回最近点 / 距离 / 是否相交；EPA 从 GJK 最终单纯形扩张为包含原点的非退化四面体，以四面体质心为内参考点确定面外法线，上限 96 次迭代 / 256 个面，输出法线（A→B）与穿透深度；退化面跳过、极浅接触回退为单点。凸体对的多点流形在 EPA 结果上采样各形状表面特征点（顶点 / 边中点 / 面网格），落入对方 SDF 内部者按穿透深度过滤（≤ 最深 × 3 + 0.02 m，最多 4 点）后做面积缩减 —— 解决 EPA 接触点落在大平面角点导致力矩错误的问题。
+- **形状族**：`Cylinder { radius, half_height }`（沿局部 Y 轴，解析体积 / 惯量）、`ConvexHull { id, half }`（引用 `hull` 点集资产，支撑函数取点集最大点；**输入点集不做凸性校验**，非凸点集的碰撞等效于其凸包）、`TriangleMesh { id, half }`（仅 Static / Kinematic，引用 `mesh` 资产）、`Compound { id, half }`（引用最多 64 个部件，可含凸包部件；体积 / 惯量按包围界与密度估算）。
+- **网格资产与碰撞**：`add_mesh_asset(vertices, indices)` 写入 `Assets` 并构建扁平 BVH（节点紧凑存储，叶节点连续、三角形按叶序重排使 `start/count` 直接索引）。凸体 vs 网格走 BVH 剪枝 + 解析 `collide_convex_triangle`：凸体特征点穿到三角形背侧且投影落在三角形内，或三角形顶点 / 边中点落在凸体 SDF 内；网格为**单面**，法线由顶点逆时针缠绕决定。球 vs 三角形为解析最近点。射线对网格用 Möller–Trumbore + BVH；点查询返回最近三角形距离。
+- **铰链与滑动关节**：`add_hinge_joint(a, b, local_a, local_b, axis_a)` + `configure_hinge(handle, limit_enabled, min_angle, max_angle, motor_enabled, motor_speed, motor_max_torque)`；`add_slider_joint(...)` + `configure_slider(handle, limit_enabled, min_pos, max_pos, motor_enabled, motor_speed, motor_max_force)`。角度 / 行程限位均以**创建姿态为基准**（`ref_rel` 记录初始相对姿态，与主流引擎一致）；限位单边钳制 + Baumgarte；马达每迭代直接施加限幅冲量并唤醒驱动体；滑动关节同时完全锁定相对旋转。两者均支持 `remove_*` 与计数，移除刚体自动失效相关关节。
+- **原点重定位与调试**：`rebase(origin)` 从全部刚体位置与 AABB 减去 `origin`（返回旧原点），用于大世界坐标保持 f32 精度；`debug_lines(&mut out)` 输出扁平线段（每 6 个 f32 一条：刚体 AABB 12 边、球 / 胶囊轴线、接触法线短线）。
+- **快照 v4**：在 0.9 的刚体 / 关节 / 弹簧 / 参数 / 热启动缓存 / SAP 顺序之外，编码 `Assets`（凸包点集与包围、网格三角形与 BVH 节点、复合部件表）以及铰链 / 滑动关节状态；`restore` 后含新形状的场景与源世界逐位一致地继续模拟。
+- **确定性并行**：`set_parallel(enabled, threads)`；接触流形数 ≥ 512 时按接触岛屿（并查集连通分量，两遍归并）分发速度 / 位置求解，标准线程 + 原子游标动态领任务，互斥写入各自的刚体与流形槽位；与激活关节相连的接触保持串行并按原顺序求解关节。每个流形的运算序列与串行完全相同，结果逐位一致。
+- **已知边界**：网格仅支持单面静态 / 运动学碰撞，不参与 CCD；凸包 / 复合 / 网格作为 CCD 目标同样不支持（源体仍仅球）；凸包点集上限 4 096 点、网格上限 262 144 三角形、复合上限 64 部件；资产表只增不删。
 
 ## 4. 性能与内存（实测）
 
@@ -206,13 +223,15 @@ rime-physics-engine/
 
 | 动态刚体数 | 接触数 | 平均耗时 / 步 | 实时倍率 | 内存占用 |
 | --- | --- | --- | --- | --- |
-| 60（40 球 + 20 盒） | 21 | 0.229 ms | ≈ 73× | 67 KB |
-| 300（200 球 + 100 盒） | 268 | 1.173 ms | ≈ 14× | 360 KB |
-| 800（600 球 + 200 盒） | 837 | 1.854 ms | ≈ 9× | 743 KB |
+| 60（40 球 + 20 盒） | 21 | 0.233 ms | ≈ 71× | 67 KB |
+| 300（200 球 + 100 盒） | 268 | 1.191 ms | ≈ 14× | 360 KB |
+| 800（600 球 + 200 盒） | 867 | 1.867 ms | ≈ 9× | 726 KB |
 
-内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.85 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节默认关闭，未启用时仅在原循环上增加一次布尔判断。
+内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.9 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节 / 并行求解默认关闭，未启用时仅在原循环上增加一次布尔判断。表中为默认串行路径（与 0.9.0 同场景一致：800 体 1.854 → 1.867 ms 属运行时波动）。
 
-回归测试（`cargo test --release`，**92 项**，约 0.5 s）：
+**确定性并行**：`World::set_parallel(true, threads)`（或 `rime_world_set_parallel`）在接触流形数 ≥ 512 时按接触岛屿（并查集连通分量）把速度 / 位置求解分发到标准线程，任务按原子游标动态领取；与激活关节相连的接触流形保持串行并沿用「先接触后关节」顺序。并行与串行的每个流形运算序列完全相同，`tests/parallel_v10.rs` 验证两者状态逐位一致（含关节场景）。宽相、积分、事件与调试输出仍为单线程。
+
+回归测试（`cargo test --release`，**121 项**，约 0.6 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -230,7 +249,12 @@ rime-physics-engine/
 - 查询与过滤 13 项（`tests/features.rs`，0.6.0）：`step()` 后 AABB 立即刷新、删除刚体清空旧接触记录（槽位复用后重新触发 begin-contact）、传感器刚体穿透不阻挡且恰触发一次事件、碰撞过滤穿透与恢复、raycast 命中球 / 旋转盒 / 最大距离 / 未命中 / 体内起点 / 非单位方向、点查询最近体与体内负距离、CCD 薄壁回归、CCD + 关节全程无 NaN、新字段默认值
 - 真实世界物理 10 项（`tests/realism.rs`，0.7.0）：马格努斯效应弧线、风场与空气粘滞、指数大气高度衰减、流体流动/粘滞/附加质量、塑性恢复阈值与高速衰减、Stribeck 低速阻力、弹簧振荡/阻尼/断裂、12 种材料预设、旋转参考系科里奥利偏转、固定子步稳定高刚度弹簧
 - 动作优化与新增定律 10 项（`tests/optimization.rs`，0.8.0）：欧拉角动量守恒与自由进动、伯努利压差升力、理想气体温度修正空气密度与阻力、牛顿冷却指数衰减、斯特藩-玻尔兹曼 `T⁴` 辐射、CFL 自适应子步、终端速度不过冲、高速防隧穿、非有限值与速度上限守卫、组合场景稳定性
-- 多语言示例回归（`make test` + `make lua`）：Rust 92 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=0.9.0` 且真实物理字段（风场、马格努斯、固定子步、网球材料、弹簧力、动作优化、欧拉旋转、伯努利、理想气体、冷却与辐射）一致，并逐一验证 0.9.0 新能力（胶囊体、固定/球窝关节、多命中射线、重叠查询、快照恢复、ABI 版本）
+- GJK/EPA 6 项（`tests/gjk_v10.rs`）：球-球 / 盒-盒 / 球-盒距离、EPA 球-球与盒-盒穿透深度、旋转盒深穿透
+- 形状族 10 项（`tests/shapes_v10.rs`，1.0.0）：圆柱落地与侧躺法线、凸包等效盒落地、凸包射线与点查询、三角网格托住球与射线、网格上的胶囊 / 圆柱、复合哑铃落地与碰撞、混合新形状 20 体无 NaN 稳定、重叠查询、非法参数拒绝
+- 铰链 / 滑动关节 6 项（`tests/joints_v10.rs`，1.0.0）：铰链摆动（锚点轨道保持）、限位拦停、马达加速到目标角速度、滑块行程限位与横向锁定、滑块马达速度、参数校验与移除清理
+- 确定性并行 2 项（`tests/parallel_v10.rs`，1.0.0）：大场景并行与串行逐位一致、带关节场景并行与串行逐位一致
+- 快照 v4（资产）3 项（`tests/snapshot_v10.rs`，1.0.0）：含凸包 / 网格 / 复合 / 铰链 / 滑块场景恢复后继续 120 步逐位一致、恢复后射线与碰撞查询一致、截断 / 损坏快照被拒且不破坏现有世界
+- 多语言示例回归（`make test` + `make lua`）：Rust 121 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=1.0.0`、`abi=10` 且真实物理字段一致，并逐一验证 0.9.0 与 1.0.0 新能力（胶囊体、固定/球窝关节、圆柱 / 凸包 / 网格 / 复合落地、铰链摆动与滑块限位、并行、重定位、调试线框、快照恢复、ABI 版本）
 
 ---
 
@@ -263,7 +287,7 @@ make android
 #       build/android/x86_64/librime_jni.so
 ```
 
-`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库，并以 `-static-libstdc++` 静态链接 libc++。产物只依赖系统库 `libc.so / libm.so / libdl.so / liblog.so`，**不需要**额外打包 `libc++_shared.so`。也可直接使用 Rust 产出的 `librime.so`（约 400 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
+`Makefile` 中会使用 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/*-clang(++)`（API 24），将 Rust 静态库与 `bindings/java/native/rime_jni.cpp` 静态链接为单个 JNI 动态库，并以 `-static-libstdc++` 静态链接 libc++。产物只依赖系统库 `libc.so / libm.so / libdl.so / liblog.so`，**不需要**额外打包 `libc++_shared.so`。也可直接使用 Rust 产出的 `librime.so`（约 800 KB）作为 Android 的 `lib/arm64-v8a/librime.so`，独立部署。
 
 ---
 
@@ -447,6 +471,20 @@ make lua LUA_INC=/usr/include/lua5.4 LUA_BIN=lua
 
 `world` 方法：`set_gravity / get_gravity / set_solver / set_sleep_enabled / get_sleep_enabled / set_warm_start_enabled / get_warm_start_enabled / set_newtonian_gravity_enabled / get_newtonian_gravity_enabled / set_electromagnetic_enabled / get_electromagnetic_enabled / set_magnetic_field / get_magnetic_field / set_fluid / get_fluid_density / get_fluid_level / set_air_density / get_air_density / step / add_sphere(r, density, x, y, z[, kind]) / add_box(hx, hy, hz, density, x, y, z[, qw, qx, qy, qz[, kind]]) / remove_body / exists / body_count / memory_usage / event_count / get_event(i) / contact_count / get_contact(i) / set_position / get_position / set_rotation / get_rotation / set_velocity / get_velocity / set_angular_velocity / get_angular_velocity / set_friction / get_friction / set_static_friction / get_static_friction / set_rolling_friction / get_rolling_friction / set_ccd_enabled / get_ccd_enabled / set_restitution / get_restitution / set_linear_damping / set_angular_damping / set_gravity_scale / set_charge / charge / set_drag / drag_coefficient / drag_area / apply_impulse / apply_force / set_user_data / get_user_data / get_mass / is_sleeping / wake / add_distance_joint(a, b, length[, lax, lay, laz, lbx, lby, lbz, compliance, damping]) / remove_distance_joint / joint_count / get_joint_info(i)`；0.7.0 新增 `set_wind / get_wind / set_air_viscosity / get_air_viscosity / set_magnus_enabled / get_magnus_enabled / set_magnus_coefficient / get_magnus_coefficient / set_atmosphere_enabled / get_atmosphere_enabled / set_fluid_viscosity / get_fluid_viscosity / set_fluid_flow / get_fluid_flow / set_added_mass_enabled / get_added_mass_enabled / set_frame_omega / get_frame_omega / set_frame_origin / get_frame_origin / set_fixed_substeps / get_fixed_substeps / set_material / get_material / set_restitution_threshold / get_restitution_threshold / set_restitution_decay / get_restitution_decay / set_stribeck_velocity / get_stribeck_velocity / set_magnus_factor / get_magnus_factor / add_spring_joint / remove_spring_joint / spring_count / get_spring_info(i)`。模块函数：`rime.version()`、`rime.new_world()`，以及 `DYNAMIC / STATIC / KINEMATIC`、`MATERIAL_CUSTOM` … `MATERIAL_CORK` 常量。事件 / 接触以表返回：`{a, b, nx, ny, nz, px, py, pz, penetration, normal_impulse, tangent_impulse}`；关节信息以表返回：`{a, b, length, distance}`；弹簧信息以表返回：`{a, b, length, distance, force}`；0.8.0 新增 `set_motion_optimization_enabled / get_motion_optimization_enabled / set_max_speed / get_max_speed / set_gyroscopic_enabled / get_gyroscopic_enabled / set_bernoulli_enabled / get_bernoulli_enabled / set_flow_gradient / get_flow_gradient / set_gas_temperature / get_gas_temperature / set_thermal_enabled / get_thermal_enabled / set_ambient_temperature / get_ambient_temperature / set_radiation_enabled / get_radiation_enabled / set_temperature / get_temperature / set_heat_capacity / get_heat_capacity / set_heat_transfer / get_heat_transfer / set_emissivity / get_emissivity / get_kinetic_energy`。
 
+### 6.6 1.0.0 新 API 速查（五语言）
+
+| 操作 | Rust | C ABI / C++ (`rime.hpp`) | Python (`rime.py`) | Java (`RimeWorld`) | Lua 5.4 |
+| --- | --- | --- | --- | --- | --- |
+| 圆柱 | `w.add_cylinder(r, hh, d, pos, rot, kind)` | `rime_world_add_cylinder(w, r, hh, d, x,y,z, qw,qx,qy,qz, kind)` / `w.add_cylinder(r, hh, d, pos, rot, kind)` | `w.add_cylinder(r, hh, d, x, y, z, (1,0,0,0), kind)` | `w.addCylinder(r, hh, d, x, y, z, kind)` | `w:add_cylinder(r, hh, d, x, y, z, 1, 0, 0, 0, kind)` |
+| 凸包 | `id = w.add_hull_asset(&pts); w.add_hull(id, d, pos, rot, kind)` | `rime_world_add_hull_asset(w, xyz, count)` / `rime_world_add_hull(w, id, d, x,y,z, qw,qx,qy,qz, kind)`；C++ `add_hull_asset(flat); add_hull(id, d, pos, kind)` | `id = w.add_hull_asset([(x,y,z), ...]); w.add_hull(id, d, x, y, z)` | `id = w.addHullAsset(flat)`（每 3 个 float 一点）；`w.addHull(id, d, x, y, z, kind)` | `id = w:add_hull_asset({x,y,z, ...}); w:add_hull(id, d, x, y, z, 1,0,0,0, kind)` |
+| 三角网格 | `id = w.add_mesh_asset(&verts, &idx); w.add_mesh(id, pos, rot, kind)` | `rime_world_add_mesh_asset(w, xyz, vcount, idx, icount)` / `rime_world_add_mesh`；C++ `add_mesh_asset(verts, idx); add_mesh(id, pos)` | `id = w.add_mesh_asset(verts, idx); w.add_mesh(id, x, y, z)` | `id = w.addMeshAsset(v, i); w.addMesh(id, x, y, z, kind)` | `id = w:add_mesh_asset(verts, idx); w:add_mesh(id, x, y, z, 1,0,0,0, kind)` |
+| 复合形状 | `id = w.add_compound_asset(&parts); w.add_compound(id, half, d, pos, rot, kind)` | `rime_world_add_compound_asset(w, parts, count)`（每部件 11 个 float）/ `rime_world_add_compound`；C++ `add_compound_asset(flat); add_compound(id, half, d, pos, kind)` | `id = w.add_compound_asset([(typ, a, b, c, px,py,pz, qw,qx,qy,qz), ...]); w.add_compound(id, (hx,hy,hz), d, x, y, z)` | `id = w.addCompoundAsset(parts); w.addCompound(id, hx, hy, hz, d, x, y, z, kind)` | `id = w:add_compound_asset(parts); w:add_compound(id, hx,hy,hz, d, x, y, z, 1,0,0,0, kind)` |
+| 铰链关节 | `j = w.add_hinge_joint(a, b, la, lb, axis); w.configure_hinge(j, true, -0.6, 0.5, false, 0.0, 0.0)` | `rime_world_add_hinge_joint(...)` / `rime_world_configure_hinge(w, j, limit, min, max, motor, speed, torque)` / `remove_/count`；C++ `add_hinge_joint(a, b, la, lb, axis)` / `configure_hinge(...)` | `j = w.add_hinge_joint(a, b, (lax,lay,laz), (lbx,lby,lbz), (ax,ay,az)); w.configure_hinge(j, True, -0.6, 0.5)` | `j = w.addHingeJoint(a, b, lax,lay,laz, lbx,lby,lbz, ax,ay,az); w.configureHinge(j, true, -0.6f, 0.5f, false, 0f, 0f)` | `j = w:add_hinge_joint(a, b, lax,lay,laz, lbx,lby,lbz, ax,ay,az); w:configure_hinge(j, true, -0.6, 0.5)` |
+| 滑动关节 | `w.add_slider_joint(a, b, la, lb, axis); w.configure_slider(j, true, -1.2, 0.0, false, 0.0, 0.0)` | `rime_world_add_slider_joint` / `rime_world_configure_slider(w, j, limit, min, max, motor, speed, force)` / `remove_/count` | `j = w.add_slider_joint(a, b, (..), (..), (0,1,0)); w.configure_slider(j, True, -1.2, 0.0)` | `j = w.addSliderJoint(a, b, lax,lay,laz, lbx,lby,lbz, ax,ay,az); w.configureSlider(j, true, -1.2f, 0f, false, 0f, 0f)` | `j = w:add_slider_joint(a, b, lax,lay,laz, lbx,lby,lbz, ax,ay,az); w:configure_slider(j, true, -1.2, 0.0)` |
+| 并行 / 重定位 / 调试 | `w.set_parallel(true, 4); w.rebase(origin); w.debug_lines(&mut out)` | `rime_world_set_parallel(w, enabled, threads)` / `rime_world_rebase(w, x, y, z)` / `rime_world_debug_lines(w, out, cap)`；C++ `set_parallel` / `rebase(origin)` / `debug_lines()` | `w.set_parallel(True, 4); w.rebase((x, y, z)); w.debug_lines()`（每线段一个 6 元组） | `w.setParallel(true, 4); w.rebase(x, y, z); w.debugLines(4096)` | `w:set_parallel(true, 4); w:rebase(x, y, z); w:debug_lines(4096)` |
+
+> Java 方法参数顺序与 C ABI 同序（扁平 float / int 数组）；Lua 的 `add_box` 等带四元数参数的函数：四元数位于 `x,y,z` 之后、`kind` 之前，仅指定 `kind` 时请显式传入 `1,0,0,0`。
+
 ---
 
 ## 7. C ABI 参考（`include/rime.h`）
@@ -496,7 +534,7 @@ typedef struct RimeSpringInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_version()` | `"0.9.0"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
+| `rime_version()` | `"1.0.0"` 静态字符串（与 `RIME_VERSION_MAJOR/MINOR/PATCH` 一致） |
 | `rime_world_create()` / `rime_world_destroy(w)` | 创建 / 销毁（默认重力 `(0, -9.81, 0)`，速度迭代 10、位置迭代 4、休眠开启） |
 | `rime_world_set_gravity(w, x, y, z)` / `rime_world_get_gravity(w, out3)` | 重力加速度 (m/s²) |
 | `rime_world_set_solver(w, vel_iters, pos_iters)` | 速度迭代钳制在 `[1, 64]`，位置迭代 `[0, 32]` |
@@ -576,7 +614,7 @@ typedef struct RimeSpringInfo {
 
 | 函数 | 说明 |
 | --- | --- |
-| `rime_abi_version()` | C ABI 版本（`0.9.x = 9`），`RIME_ABI_VERSION` 宏一致 |
+| `rime_abi_version()` | C ABI 版本（`1.0.x = 10`），`RIME_ABI_VERSION` 宏一致 |
 | `rime_world_add_capsule(w, r, hh, density, p, q, kind)` | 胶囊刚体 |
 | `rime_world_add_fixed_joint / add_ball_socket_joint / remove_rigid_joint / rigid_joint_count / rigid_joint_info` | 刚性关节（`RimeRigidJointInfo`） |
 | `rime_world_raycast_all(w, origin, dir, max_t, out, cap)` | 多命中射线，按距离升序 |
@@ -586,7 +624,28 @@ typedef struct RimeSpringInfo {
 | `rime_world_set_field_cutoff / get_field_cutoff` | 牛顿引力/库仑力距离截断 |
 | `rime_world_last_step_dt_clamped / last_step_dt(w, out)` | dt 钳制诊断 |
 
-### 7.6 动作优化、物理定律与热学（0.8.0）
+### 7.6 完整形状族、铰链滑动关节、并行与调试（1.0.0）
+
+| 函数 | 说明 |
+| --- | --- |
+| `rime_world_add_cylinder(w, r, hh, density, px, py, pz, qw, qx, qy, qz, kind)` | 圆柱刚体（沿局部 Y 轴） |
+| `rime_world_add_hull_asset(w, points_xyz, count)` | 创建凸包资产（`count` 个点，每点 3 个 float），返回资产 id（失败 0） |
+| `rime_world_add_hull(w, hull_id, density, px, py, pz, qw, qx, qy, qz, kind)` | 用凸包资产创建刚体 |
+| `rime_world_add_mesh_asset(w, vertices_xyz, vertex_count, indices, index_count)` | 创建三角网格资产（0 基索引、每 3 个构成一个三角形、CCW 为正面法线），返回资产 id，并构建 BVH |
+| `rime_world_add_mesh(w, mesh_id, px, py, pz, qw, qx, qy, qz, kind)` | 用网格资产创建刚体（仅 Static / Kinematic） |
+| `rime_world_add_compound_asset(w, parts, count)` | 创建复合资产：每部件 11 个 float `[类型, a, b, c, px, py, pz, qw, qx, qy, qz]`；类型 0 球(`a=r`)、1 盒(`a,b,c=half`)、2 胶囊(`a=r,b=hh`)、3 圆柱(`a=r,b=hh`)、4 凸包(`a=id`) |
+| `rime_world_add_compound(w, comp_id, hx, hy, hz, density, px, py, pz, qw, qx, qy, qz, kind)` | 用复合资产创建刚体，`half` 为外包半界（体积 / 惯量估算用） |
+| `rime_world_add_hinge_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, ax, ay, az)` | 创建铰链关节（锚点局部坐标 + 轴），返回句柄 |
+| `rime_world_configure_hinge(w, handle, limit_enabled, min_angle, max_angle, motor_enabled, motor_speed, motor_max_torque)` | 配置限位（弧度，`min < max`）与马达（目标角速度 rad/s、最大力矩 N·m）；参数非法返回 0 |
+| `rime_world_remove_hinge_joint(w, handle)` / `rime_world_hinge_joint_count(w)` | 移除 / 计数 |
+| `rime_world_add_slider_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, ax, ay, az)` | 创建滑动关节（沿轴平移、旋转全锁） |
+| `rime_world_configure_slider(w, handle, limit_enabled, min_pos, max_pos, motor_enabled, motor_speed, motor_max_force)` | 配置行程限位（米）与马达（目标线速度 m/s、最大推力 N）；参数非法返回 0 |
+| `rime_world_remove_slider_joint(w, handle)` / `rime_world_slider_joint_count(w)` | 移除 / 计数 |
+| `rime_world_set_parallel(w, enabled, threads)` | 接触岛屿并行求解开关（`threads=0` 取逻辑核数；场景流形 ≥ 512 才触发；结果与串行逐位一致） |
+| `rime_world_rebase(w, x, y, z)` | 世界原点重定位：全部刚体位置与 AABB 减去 `(x, y, z)` |
+| `rime_world_debug_lines(w, out, cap_floats)` | 写出调试线段（每 6 个 f32 一条），返回写入的 float 数（超容量截断） |
+
+### 7.7 动作优化、物理定律与热学（0.8.0）
 
 | 函数 | 说明 |
 | --- | --- |
@@ -605,31 +664,33 @@ typedef struct RimeSpringInfo {
 | `rime_body_set/get_emissivity(w, id[, eps])` | 发射率 ε，钳制 `[0, 1]`，默认 0 |
 | `rime_body_kinetic_energy(w, id)` | 刚体动能 (J)：`½m|v|² + ½ωᵀI_wω` |
 
-### 7.6 语义约定
+### 7.8 语义约定
 
 - **运动学刚体**：`1/m = 0`，不受重力与冲量影响，但按自身线 / 角速度积分位置，可带动动态刚体并产生摩擦。适合玩家挡板、移动平台、电梯等。每帧 `set_velocity` 即可驱动。
 - **静态刚体**：`1/m = 0`，位置不变，仍可被 `set_position` / `set_rotation` 手动移动（用于传送静态物体，需自行处理重叠）。
 - **质量来源**：`density × volume`；需要精确质量时按 `density = m / volume` 换算。
 - **能量**：`e = 1` 且无摩擦 / 无阻尼时法向碰撞近似守恒能量；位置修正使用分裂冲量，不会因穿透修正而“弹飞”。
-- **确定性**：单线程、固定遍历顺序（SAP 按 `aabb_min.x` 排序后顺序扫描）、无时间随机源；相同输入序列在相同平台 / 同一二进制下结果逐位可复现。
+- **确定性**：单线程、固定遍历顺序（SAP 按 `aabb_min.x` 排序后顺序扫描）、无时间随机源；相同输入序列在相同平台 / 同一二进制下结果逐位可复现。开启 `set_parallel` 后仍逐位一致（岛屿内部运算顺序与串行相同）。
+- **资产与快照**：凸包 / 网格 / 复合资产由 `World` 持有且只增不删；快照 v4 包含资产表，`restore` 到空世界即可完整复现（含 BVH 节点），不需要在新世界重新添加资产。
 - **线程安全**：`RimeWorld` 非线程安全，请由单个线程驱动（游戏渲染线程即可）。
 
 ---
 
 ## 8. 已知限制
 
-如实说明当前定位（教学/玩具级单线程刚体内核）与路线图（roadmap）：
+如实说明当前边界与路线图（roadmap）：
 
-- **碰撞形状**：球、盒、胶囊三种。三角网格、高度场、凸包与复合形状尚未支持，任意关卡几何仍无法直接导入（roadmap：凸包 + 复合形状优先）。
-- **关节**：距离、弹簧、固定、球窝四种。铰链、滑动、6DOF、马达尚未支持，布娃娃 / 载具悬挂需要后续约束类型（roadmap：铰链 + 马达）。
-- **求解器**：单线程、无岛屿分解（互不接触的接触簇仍共享迭代）、无 SIMD 与 SoA 数据布局（`Vec<Body>` AoS，约 0.85 KB/刚体）；`contact cache` 为时间相干启发式匹配（无 feature id 持久流形）；接触点上限 4（面积缩减取最深 + 最远 + 两侧支持点）。堆叠稳定性实测 ≤ 10 层盒子。
-- **场力**：万有引力 / 库仑力为 O(N²) 双重循环，提供 `field_cutoff` 距离截断缓解大世界开销；Barnes-Hut 多极展开未实现。
-- **CCD**：扫掠源仅支持球体；盒 / 胶囊作为源体的扫掠未实现（目标端三种形状均支持）。递归深度上限 4。
-- **确定性**：同平台、同二进制逐位确定（含快照恢复后逐位回放）；跨平台确定性模式未提供。
-- **CCD 精度**：first-TOI 检测把目标体按当前子步静止处理（与 PhysX 简化策略一致），两个高速相对运动体的相对扫掠精度有限；盒-胶囊扫掠为 SDF 采样 + 二分近似（32 样本 + 18 次二分），极端掠射薄壁存在漏检可能。
-- **尺度**：f32 与固定 slop（0.002 m）/ 恢复阈值（-1 m/s）/ 质量下限（1e-4 kg）面向米级尺度；毫米级或公里级场景需要重新标定。
-- **规模**：刚体上限 65,534（16 位槽位 + 16 位 generation）。
-- **上层产品线**：无角色控制器、载具、破坏、布料、软体与流体求解；物理定律力场（万有引力 / 库仑 / 伯努利等）默认关闭，与游戏玩法对接由上层（如 Rime Breakout 3D）自行调度。
+- **碰撞形状**：支持球、盒、胶囊、圆柱、凸包（点集资产）、三角网格（静态 / 运动学、单面）与复合（≤ 64 部件）。不支持高度场、非凸动态网格（网格不能作为动态刚体）、可变形网格、布料 / 软体 / 流体求解；凸包输入不做凸性校验，非凸点集的碰撞行为等效于其凸包；凸体 vs 网格为解析特征点判据，不适合网格与凸体都极薄且深穿透的非常规情形（穿透深度过滤上限 8 m）。
+- **关节**：支持距离、弹簧、固定、球窝、铰链（限位 / 马达）、滑动（限位 / 马达）。不支持 6DOF、齿轮 / 齿条 / 路径 / 滑轮、关节摩擦与断裂（弹簧除外）、软约束 / 刚性体集合约束；布娃娃与载具悬挂需由上层组合现有约束实现。
+- **求解器**：顺序冲量（GS）迭代，非直接 / LCP / 块求解器；岛屿分解 + 标准线程并行可选（仅接触约束并行，关节 / 宽相 / 积分 / 事件仍串行；流形 < 512 不触发）；无 SIMD 与 SoA 布局（`Vec<Body>` AoS，约 0.9 KB/刚体）；接触缓存为时间相干启发式匹配（无持久接触特征 ID 流形）；接触点上限 4（面积缩减）；堆叠稳定性实测 ≤ 10 层盒子。
+- **GJK / EPA**：EPA 上限 96 次迭代 / 256 面；极深穿透或退化构型回退为单点流形；多点流形由表面特征点采样 + SDF 判据生成，对曲面-曲面（圆柱-圆柱等）接触只保证 1–4 个代表点，精度弱于专用解析算法。
+- **CCD**：扫掠源仅支持球体（与 0.9 一致）；目标端支持球 / 盒 / 胶囊 / 圆柱；**凸包、复合与三角网格目标不参与 CCD**（回退为离散检测，高速薄壁场景需自行缩小 `dt` 或改用球体近似）；递归深度上限 4；first-TOI 将目标视为静止（与 PhysX 简化策略一致）。
+- **场力**：万有引力 / 库仑力为 O(N²) 双重循环，`field_cutoff` 距离截断缓解大世界开销；Barnes-Hut 多极展开未实现。
+- **快照**：v4 格式（含资产）；`restore` 要求目标世界可被完全覆盖，快照不含渲染 / 用户侧额外状态；资产表只增不删，快照体积随资产线性增长；仅保证同版本引擎可读（旧格式 v1–v3 不再接受）。
+- **确定性**：同平台、同二进制逐位确定（含并行与快照恢复后逐位回放）；跨平台确定性模式未提供。
+- **尺度**：f32 与固定 slop（0.002 m）/ 恢复阈值（-1 m/s）/ 质量下限（1e-4 kg）面向米级尺度；毫米级或公里级场景需重新标定（大世界可用 `rebase` 平移原点保持精度）。
+- **规模**：刚体上限 65,534（16 位槽位 + 16 位代数）；凸包点集上限 4,096 点、网格 262,144 三角形、复合 64 部件；资产数量受内存限制。
+- **上层产品线**：无角色控制器、载具、布料 PBD、软体、破坏与流体求解；物理定律力场默认关闭；无内置高度场地形（可用静态三角网格资产代替）。调试输出 `debug_lines` 为线段列表，不含可视化调试器 UI。
 - **生态**：提供 C / C++ / Python / Java(JNI) / Lua 五套绑定；Unity / Unreal / Godot 插件、iOS / WASM 构建产物与可视化调试器尚未提供。CI 覆盖 Ubuntu / macOS / Windows 的 Rust 矩阵与 Ubuntu 上的五语言 + ASan 冒烟。
 
 ## 9. 应用案例
@@ -639,6 +700,18 @@ typedef struct RimeSpringInfo {
 ---
 
 ## 9.1 更新记录
+
+### 1.0.0
+
+- **通用凸体管线**（`src/gjk.rs`）：GJK 距离 / 相交判定 + EPA 穿透深度（单点初始化、质心内参考点定向、96 迭代 / 256 面上限）；任意凸体对窄相走统一 `collide_generic`，多点流形采用表面特征点采样 + SDF 判据（最多 4 点）+ 面积缩减。
+- **完整形状族**（`src/shape.rs` / `src/assets.rs`）：新增 `Cylinder`、`ConvexHull`（点集资产）、`TriangleMesh`（三角形 + 扁平 BVH 资产）、`Compound`（≤ 64 部件）；体积、惯量、AABB、射线 / 点查询、重叠查询、浸没体积、迎风面积、表面积与 CCD 圆柱目标端全链路支持；凸体 vs 静态网格为 BVH 剪枝 + 解析 `collide_convex_triangle`（单面 CCW 法线）；网格射线为 Möller–Trumbore + BVH。
+- **关节家族**：新增 `HingeJoint`（锚点 + 轴、角度限位、马达 / 最大力矩）与 `SliderJoint`（沿轴平移、行程限位、马达 / 最大推力、旋转全锁），以创建姿态为基准的限位、每迭代限幅冲量马达并唤醒驱动体；移除刚体自动失效；快照 v3 同步序列化。
+- **确定性并行求解**：`set_parallel(enabled, threads)`，接触岛屿（并查集两遍归并）+ 标准线程 + 原子游标，与激活关节相连的接触保持串行；流形 ≥ 512 触发；与串行逐位一致（2 项专项测试）。
+- **快照 v4**：新增 `Assets` 序列化（凸包点集 / 网格三角形 + BVH 节点 / 复合部件表），含新形状 + 铰链 / 滑块的场景恢复后继续 120 步逐位一致（3 项专项测试）；截断 / 损坏数据被拒绝且不破坏现有世界。
+- **世界工具**：`debug_lines`（AABB 12 边 / 球 / 胶囊轴线 / 接触法线）、`rebase(origin)` 原点重定位（大世界 f32 精度）。
+- **ABI 与绑定**：C ABI 总导出 177 个函数（1.0 新增 18 个，`rime_abi_version() = 10`）；Rust、C（`rime.h`）、C++（`rime.hpp`）、Python（`rime.py`）、Java/JNI（`RimeNative` / `RimeWorld` / `rime_jni.cpp`）、Lua 5.4（`rime_lua.c` + `example_v10.lua`）全部同步；Java 示例与 C++ 示例新增 1.0 场景断言；修复 C++ `raycast_all` 无容量重载（原传入空缓冲恒返回空）与 Lua 绑定缺失的 0.9 / 1.0 方法。
+- **测试**：新增 `tests/gjk_v10.rs`（6）、`tests/shapes_v10.rs`（10）、`tests/joints_v10.rs`（6）、`tests/parallel_v10.rs`（2）、`tests/snapshot_v10.rs`（3），总数 92 → **121 项**；`make test`（Rust / C / C++ / Python / Java）与 `make lua`（含 `example_v9.lua` / `example_v10.lua`）全部通过。
+- **清理**：消除全部编译警告（私有类型可见性、未使用变量 / 导入、多余括号、死代码），`cargo build --release` 零警告。
 
 ### 0.9.0
 

@@ -309,12 +309,7 @@ public:
     }
 
     std::vector<RimeRayHit> raycast_all(const Vec3& origin, const Vec3& dir, float max_t) const {
-        std::vector<RimeRayHit> out;
-        out.reserve(8);
-        uint32_t n = rime_world_raycast_all(w_, origin.x, origin.y, origin.z,
-                                            dir.x, dir.y, dir.z, max_t, out.data(), 0);
-        (void)n;
-        return out;
+        return raycast_all(origin, dir, max_t, 16);
     }
 
     std::vector<RimeRayHit> raycast_all(const Vec3& origin, const Vec3& dir, float max_t, uint32_t cap) const {
@@ -363,6 +358,79 @@ public:
     void set_field_cutoff(float cutoff) { rime_world_set_field_cutoff(w_, cutoff); }
     float field_cutoff() const { return rime_world_get_field_cutoff(w_); }
     bool last_step_dt_clamped() const { return rime_world_last_step_dt_clamped(w_) != 0; }
+
+
+    // ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 ============
+
+    uint32_t add_cylinder(float radius, float half_height, float density, const Vec3& pos, RimeBodyKind kind) {
+        return add_cylinder(radius, half_height, density, pos, {1.0f, 0.0f, 0.0f, 0.0f}, kind);
+    }
+    uint32_t add_cylinder(float radius, float half_height, float density, const Vec3& pos, const Quat& rot, RimeBodyKind kind) {
+        return rime_world_add_cylinder(w_, radius, half_height, density, pos.x, pos.y, pos.z,
+                                       rot.w, rot.x, rot.y, rot.z, static_cast<uint32_t>(kind));
+    }
+
+    uint32_t add_hull_asset(const std::vector<float>& points_xyz) {
+        if (points_xyz.empty()) return 0;
+        return rime_world_add_hull_asset(w_, points_xyz.data(), static_cast<uint32_t>(points_xyz.size() / 3));
+    }
+    uint32_t add_hull(uint32_t hull_id, float density, const Vec3& pos, RimeBodyKind kind, const Quat& rot = {1.0f, 0.0f, 0.0f, 0.0f}) {
+        return rime_world_add_hull(w_, hull_id, density, pos.x, pos.y, pos.z,
+                                   rot.w, rot.x, rot.y, rot.z, static_cast<uint32_t>(kind));
+    }
+
+    uint32_t add_mesh_asset(const std::vector<float>& vertices_xyz, const std::vector<uint32_t>& indices) {
+        if (vertices_xyz.empty() || indices.empty()) return 0;
+        return rime_world_add_mesh_asset(w_, vertices_xyz.data(), static_cast<uint32_t>(vertices_xyz.size() / 3),
+                                         indices.data(), static_cast<uint32_t>(indices.size()));
+    }
+    uint32_t add_mesh(uint32_t mesh_id, const Vec3& pos, RimeBodyKind kind = RIME_STATIC, const Quat& rot = {1.0f, 0.0f, 0.0f, 0.0f}) {
+        return rime_world_add_mesh(w_, mesh_id, pos.x, pos.y, pos.z,
+                                   rot.w, rot.x, rot.y, rot.z, static_cast<uint32_t>(kind));
+    }
+
+    uint32_t add_compound_asset(const std::vector<float>& parts) {
+        if (parts.empty() || parts.size() % 11 != 0) return 0;
+        return rime_world_add_compound_asset(w_, parts.data(), static_cast<uint32_t>(parts.size() / 11));
+    }
+    uint32_t add_compound(uint32_t comp_id, const Vec3& half, float density, const Vec3& pos,
+                          RimeBodyKind kind, const Quat& rot = {1.0f, 0.0f, 0.0f, 0.0f}) {
+        return rime_world_add_compound(w_, comp_id, half.x, half.y, half.z, density,
+                                       pos.x, pos.y, pos.z, rot.w, rot.x, rot.y, rot.z, static_cast<uint32_t>(kind));
+    }
+
+    uint32_t add_hinge_joint(uint32_t a, uint32_t b, const Vec3& la, const Vec3& lb, const Vec3& axis_a) {
+        return rime_world_add_hinge_joint(w_, a, b, la.x, la.y, la.z, lb.x, lb.y, lb.z, axis_a.x, axis_a.y, axis_a.z);
+    }
+    bool configure_hinge(uint32_t handle, bool limit_enabled, float min_angle, float max_angle,
+                         bool motor_enabled, float motor_speed, float motor_max_torque) {
+        return rime_world_configure_hinge(w_, handle, limit_enabled ? 1u : 0u, min_angle, max_angle,
+                                          motor_enabled ? 1u : 0u, motor_speed, motor_max_torque) != 0;
+    }
+    bool remove_hinge_joint(uint32_t handle) { return rime_world_remove_hinge_joint(w_, handle) != 0; }
+    uint32_t hinge_joint_count() const { return rime_world_hinge_joint_count(w_); }
+
+    uint32_t add_slider_joint(uint32_t a, uint32_t b, const Vec3& la, const Vec3& lb, const Vec3& axis_a) {
+        return rime_world_add_slider_joint(w_, a, b, la.x, la.y, la.z, lb.x, lb.y, lb.z, axis_a.x, axis_a.y, axis_a.z);
+    }
+    bool configure_slider(uint32_t handle, bool limit_enabled, float min_pos, float max_pos,
+                          bool motor_enabled, float motor_speed, float motor_max_force) {
+        return rime_world_configure_slider(w_, handle, limit_enabled ? 1u : 0u, min_pos, max_pos,
+                                           motor_enabled ? 1u : 0u, motor_speed, motor_max_force) != 0;
+    }
+    bool remove_slider_joint(uint32_t handle) { return rime_world_remove_slider_joint(w_, handle) != 0; }
+    uint32_t slider_joint_count() const { return rime_world_slider_joint_count(w_); }
+
+    void set_parallel(bool enabled, uint32_t threads = 0) { rime_world_set_parallel(w_, enabled ? 1u : 0u, threads); }
+    void rebase(const Vec3& origin) { rime_world_rebase(w_, origin.x, origin.y, origin.z); }
+
+    std::vector<float> debug_lines(uint32_t cap_floats = 4096) const {
+        if (cap_floats == 0) return {};
+        std::vector<float> out(cap_floats);
+        uint32_t n = rime_world_debug_lines(w_, out.data(), cap_floats);
+        out.resize(n);
+        return out;
+    }
 
 private:
     RimeWorld* w_;

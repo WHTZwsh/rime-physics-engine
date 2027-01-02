@@ -14,7 +14,79 @@ pub fn sweep_sphere(pos: Vec3, radius: f32, disp: Vec3, target: &Body) -> Option
         Shape::Capsule { radius: br, half_height } => {
             sweep_sphere_capsule(pos, radius, disp, target.pos, target.rot, br, half_height)
         }
+        Shape::Cylinder { radius: br, half_height } => {
+            sweep_sphere_cylinder(pos, radius, disp, target.pos, target.rot, br, half_height)
+        }
+        // 资产形状（凸包 / 网格 / 复合）暂不支持球扫掠目标（见 README 已知限制），
+        // 窄相在逐子步检测中仍然生效（高速体对这些形状请开启较短子步）。
+        Shape::ConvexHull { .. } | Shape::TriangleMesh { .. } | Shape::Compound { .. } => None,
     }
+}
+
+/// 圆柱有符号距离（局部坐标）。
+pub(crate) fn cylinder_sdf_local(q: Vec3, radius: f32, half_height: f32) -> f32 {
+    let rad = (q.x * q.x + q.z * q.z).sqrt();
+    let dx = rad - radius.max(0.0);
+    let dy = q.y.abs() - half_height.max(0.0);
+    let ox = dx.max(0.0);
+    let oy = dy.max(0.0);
+    if ox > 0.0 || oy > 0.0 {
+        (ox * ox + oy * oy).sqrt()
+    } else {
+        dx.max(dy)
+    }
+}
+
+fn sweep_sphere_cylinder(pos: Vec3, radius: f32, disp: Vec3, center: Vec3, rot: Quat, br: f32, half_height: f32) -> Option<(f32, Vec3)> {
+    let inv = rot.conjugate();
+    let p = inv.rotate(pos - center);
+    let v = inv.rotate(disp);
+    let f2 = |t: f32| cylinder_sdf_local(p + v * t, br, half_height) - radius;
+    if f2(0.0) <= 0.0 {
+        let n_local = crate::world::cyl_outward_local(p, br, half_height);
+        return Some((0.0, rot.rotate(-n_local)));
+    }
+    let ext = Vec3::new(br + radius, half_height.max(0.0) + radius, br + radius);
+    let mut lo = slab_enter(p, v, ext)?.max(0.0);
+    let mut hi = 1.0f32;
+    let mut found = false;
+    for k in 0..32 {
+        let t = lo + (hi - lo) * (k as f32 / 32.0);
+        if f2(t) <= 0.0 {
+            hi = t;
+            found = true;
+            break;
+        }
+        lo = t;
+    }
+    if !found {
+        return None;
+    }
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        if f2(mid) <= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let q = p + v * hi;
+    let rad = (q.x * q.x + q.z * q.z).sqrt();
+    let (rx, rz) = if rad > 1e-9 { (q.x / rad, q.z / rad) } else { (1.0, 0.0) };
+    let dx = rad - br;
+    let dy = q.y.abs() - half_height.max(0.0);
+    let sgn = if q.y >= 0.0 { 1.0 } else { -1.0 };
+    let n_local = if dx > 0.0 || dy > 0.0 {
+        let c = Vec3::new(rx * dx.max(0.0), sgn * dy.max(0.0), rz * dx.max(0.0));
+        let l = c.len();
+        if l > 1e-9 { c * (1.0 / l) } else { Vec3::new(0.0, sgn, 0.0) }
+    } else if dx >= dy {
+        Vec3::new(rx, 0.0, rz)
+    } else {
+        Vec3::new(0.0, sgn, 0.0)
+    };
+    let n = rot.rotate(-n_local);
+    Some((hi, if n.len_sq() > 1e-12 { n.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }))
 }
 
 /// 胶囊有符号距离（局部坐标）：到轴线段的距离减去半径。

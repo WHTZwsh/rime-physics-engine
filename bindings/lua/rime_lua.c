@@ -865,6 +865,299 @@ static int l_get_spring_info(lua_State* L) {
     return 1;
 }
 
+
+// ============ 1.0.0 新增：完整形状族 / 铰链滑动关节 / 并行 / 调试 / 原点重定位 / 补齐 0.9 查询 ============
+
+static int l_set_field_cutoff(lua_State* L) {
+    rime_world_set_field_cutoff(check_world(L)->w, (float)luaL_checknumber(L, 2));
+    return 0;
+}
+
+static int l_get_field_cutoff(lua_State* L) {
+    lua_pushnumber(L, rime_world_get_field_cutoff(check_world(L)->w));
+    return 1;
+}
+
+static int l_last_step_dt_clamped(lua_State* L) {
+    lua_pushboolean(L, rime_world_last_step_dt_clamped(check_world(L)->w) != 0);
+    return 1;
+}
+
+static int l_overlap_aabb(lua_State* L) {
+    uint32_t cap = (uint32_t)luaL_optinteger(L, 9, 32);
+    if (cap == 0 || cap > 512) cap = 32;
+    uint32_t* ids = (uint32_t*)calloc(cap, sizeof(uint32_t));
+    if (!ids) { lua_pushnil(L); return 1; }
+    uint32_t n = rime_world_overlap_aabb(check_world(L)->w,
+        (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7),
+        ids, cap);
+    lua_createtable(L, (int)n, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        lua_pushinteger(L, (lua_Integer)ids[i]);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    free(ids);
+    return 1;
+}
+
+static int l_add_cylinder(lua_State* L) {
+    uint32_t id = rime_world_add_cylinder(
+        check_world(L)->w,
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_optnumber(L, 8, 1.0),
+        (float)luaL_optnumber(L, 9, 0.0),
+        (float)luaL_optnumber(L, 10, 0.0),
+        (float)luaL_optnumber(L, 11, 0.0),
+        (uint32_t)luaL_optinteger(L, 12, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_hull_asset(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    size_t n = lua_rawlen(L, 2);
+    if (n < 12 || (n % 3) != 0 || n > 12288) { lua_pushinteger(L, 0); return 1; }
+    float* pts = (float*)malloc(n * sizeof(float));
+    if (!pts) { lua_pushinteger(L, 0); return 1; }
+    for (size_t i = 0; i < n; ++i) {
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        pts[i] = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+    uint32_t id = rime_world_add_hull_asset(check_world(L)->w, pts, (uint32_t)(n / 3));
+    free(pts);
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_hull(lua_State* L) {
+    uint32_t id = rime_world_add_hull(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_optnumber(L, 7, 1.0),
+        (float)luaL_optnumber(L, 8, 0.0),
+        (float)luaL_optnumber(L, 9, 0.0),
+        (float)luaL_optnumber(L, 10, 0.0),
+        (uint32_t)luaL_optinteger(L, 11, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_mesh_asset(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    size_t vn = lua_rawlen(L, 2);
+    size_t in = lua_rawlen(L, 3);
+    if (vn < 9 || (vn % 3) != 0 || in < 3 || (in % 3) != 0) { lua_pushinteger(L, 0); return 1; }
+    float* verts = (float*)malloc(vn * sizeof(float));
+    uint32_t* idx = (uint32_t*)malloc(in * sizeof(uint32_t));
+    if (!verts || !idx) { free(verts); free(idx); lua_pushinteger(L, 0); return 1; }
+    for (size_t i = 0; i < vn; ++i) {
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        verts[i] = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+    for (size_t i = 0; i < in; ++i) {
+        lua_rawgeti(L, 3, (lua_Integer)i + 1);
+        lua_Integer v = lua_tointeger(L, -1);
+        idx[i] = v < 0 ? 0u : (uint32_t)v;
+        lua_pop(L, 1);
+    }
+    uint32_t id = rime_world_add_mesh_asset(check_world(L)->w, verts, (uint32_t)(vn / 3), idx, (uint32_t)in);
+    free(verts);
+    free(idx);
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_mesh(lua_State* L) {
+    uint32_t id = rime_world_add_mesh(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_optnumber(L, 6, 1.0),
+        (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0),
+        (float)luaL_optnumber(L, 9, 0.0),
+        (uint32_t)luaL_optinteger(L, 10, RIME_STATIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_compound_asset(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    size_t n = lua_rawlen(L, 2);
+    if (n < 11 || (n % 11) != 0 || n > 11 * 64) { lua_pushinteger(L, 0); return 1; }
+    float* parts = (float*)malloc(n * sizeof(float));
+    if (!parts) { lua_pushinteger(L, 0); return 1; }
+    for (size_t i = 0; i < n; ++i) {
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        parts[i] = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+    uint32_t id = rime_world_add_compound_asset(check_world(L)->w, parts, (uint32_t)(n / 11));
+    free(parts);
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_compound(lua_State* L) {
+    uint32_t id = rime_world_add_compound(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8),
+        (float)luaL_checknumber(L, 9),
+        (float)luaL_optnumber(L, 10, 1.0),
+        (float)luaL_optnumber(L, 11, 0.0),
+        (float)luaL_optnumber(L, 12, 0.0),
+        (float)luaL_optnumber(L, 13, 0.0),
+        (uint32_t)luaL_optinteger(L, 14, RIME_DYNAMIC));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_add_hinge_joint(lua_State* L) {
+    uint32_t id = rime_world_add_hinge_joint(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8),
+        (float)luaL_checknumber(L, 9),
+        (float)luaL_checknumber(L, 10),
+        (float)luaL_checknumber(L, 11),
+        (float)luaL_checknumber(L, 12));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_configure_hinge(lua_State* L) {
+    uint32_t ok = rime_world_configure_hinge(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        lua_toboolean(L, 3) ? 1u : 0u,
+        (float)luaL_optnumber(L, 4, 0.0),
+        (float)luaL_optnumber(L, 5, 0.0),
+        lua_toboolean(L, 6) ? 1u : 0u,
+        (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0));
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
+static int l_remove_hinge_joint(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_hinge_joint(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_hinge_joint_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_hinge_joint_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_add_slider_joint(lua_State* L) {
+    uint32_t id = rime_world_add_slider_joint(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        (uint32_t)luaL_checkinteger(L, 3),
+        (float)luaL_checknumber(L, 4),
+        (float)luaL_checknumber(L, 5),
+        (float)luaL_checknumber(L, 6),
+        (float)luaL_checknumber(L, 7),
+        (float)luaL_checknumber(L, 8),
+        (float)luaL_checknumber(L, 9),
+        (float)luaL_checknumber(L, 10),
+        (float)luaL_checknumber(L, 11),
+        (float)luaL_checknumber(L, 12));
+    lua_pushinteger(L, (lua_Integer)id);
+    return 1;
+}
+
+static int l_configure_slider(lua_State* L) {
+    uint32_t ok = rime_world_configure_slider(
+        check_world(L)->w,
+        (uint32_t)luaL_checkinteger(L, 2),
+        lua_toboolean(L, 3) ? 1u : 0u,
+        (float)luaL_optnumber(L, 4, 0.0),
+        (float)luaL_optnumber(L, 5, 0.0),
+        lua_toboolean(L, 6) ? 1u : 0u,
+        (float)luaL_optnumber(L, 7, 0.0),
+        (float)luaL_optnumber(L, 8, 0.0));
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
+static int l_remove_slider_joint(lua_State* L) {
+    lua_pushboolean(L, rime_world_remove_slider_joint(check_world(L)->w, (uint32_t)luaL_checkinteger(L, 2)) != 0);
+    return 1;
+}
+
+static int l_slider_joint_count(lua_State* L) {
+    lua_pushinteger(L, (lua_Integer)rime_world_slider_joint_count(check_world(L)->w));
+    return 1;
+}
+
+static int l_set_parallel(lua_State* L) {
+    rime_world_set_parallel(check_world(L)->w,
+        lua_toboolean(L, 2) ? 1u : 0u,
+        (uint32_t)luaL_optinteger(L, 3, 0));
+    return 0;
+}
+
+static int l_rebase(lua_State* L) {
+    rime_world_rebase(check_world(L)->w,
+        (float)luaL_checknumber(L, 2),
+        (float)luaL_checknumber(L, 3),
+        (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+static int l_debug_lines(lua_State* L) {
+    uint32_t cap = (uint32_t)luaL_optinteger(L, 2, 4096);
+    if (cap < 6) cap = 4096;
+    if (cap > 262144) cap = 262144;
+    float* buf = (float*)malloc((size_t)cap * sizeof(float));
+    if (!buf) { lua_pushnil(L); return 1; }
+    uint32_t n = rime_world_debug_lines(check_world(L)->w, buf, cap);
+    if (n >= cap) {
+        uint32_t cap2 = cap * 2;
+        float* buf2 = (float*)realloc(buf, (size_t)cap2 * sizeof(float));
+        if (buf2) {
+            buf = buf2;
+            n = rime_world_debug_lines(check_world(L)->w, buf, cap2);
+            cap = cap2;
+        }
+    }
+    if (n > cap) n = cap;
+    lua_createtable(L, (int)n, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        lua_pushnumber(L, buf[i]);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    free(buf);
+    return 1;
+}
+
 static const luaL_Reg world_methods[] = {
     {"set_gravity", l_set_gravity},
     {"get_gravity", l_get_gravity},
@@ -1014,6 +1307,28 @@ static const luaL_Reg world_methods[] = {
     {"set_emissivity", l_set_emissivity},
     {"get_emissivity", l_get_emissivity},
     {"get_kinetic_energy", l_get_kinetic_energy},
+    {"set_field_cutoff", l_set_field_cutoff},
+    {"get_field_cutoff", l_get_field_cutoff},
+    {"last_step_dt_clamped", l_last_step_dt_clamped},
+    {"overlap_aabb", l_overlap_aabb},
+    {"add_cylinder", l_add_cylinder},
+    {"add_hull_asset", l_add_hull_asset},
+    {"add_hull", l_add_hull},
+    {"add_mesh_asset", l_add_mesh_asset},
+    {"add_mesh", l_add_mesh},
+    {"add_compound_asset", l_add_compound_asset},
+    {"add_compound", l_add_compound},
+    {"add_hinge_joint", l_add_hinge_joint},
+    {"configure_hinge", l_configure_hinge},
+    {"remove_hinge_joint", l_remove_hinge_joint},
+    {"hinge_joint_count", l_hinge_joint_count},
+    {"add_slider_joint", l_add_slider_joint},
+    {"configure_slider", l_configure_slider},
+    {"remove_slider_joint", l_remove_slider_joint},
+    {"slider_joint_count", l_slider_joint_count},
+    {"set_parallel", l_set_parallel},
+    {"rebase", l_rebase},
+    {"debug_lines", l_debug_lines},
     {NULL, NULL},
 };
 

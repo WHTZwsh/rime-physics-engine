@@ -1,9 +1,12 @@
+use crate::assets::{Assets, CompoundPart};
 use crate::body::{Body, BodyKind};
 use crate::ccd::sweep_sphere;
 use crate::collide::{collide, Manifold};
 use crate::joint::{
-    prepare_joint, prepare_rigid_joint, solve_joint, solve_rigid_joint, DistanceJoint, JointInfo,
-    JointSolverData, RigidJoint, RigidJointInfo, RigidKind, RigidSolverData,
+    prepare_hinge, prepare_joint, prepare_rigid_joint, prepare_slider, solve_joint,
+    solve_rigid_joint, DistanceJoint, HingeJoint, HingeSolverData, JointInfo,
+    JointSolverData, RigidJoint, RigidJointInfo, RigidKind, RigidSolverData, SliderJoint,
+    SliderSolverData,
 };
 use crate::material::{self, MaterialPreset};
 use crate::math::{Quat, Vec3};
@@ -49,6 +52,8 @@ pub const EVENT_KIND_END: u32 = 1;
 
 pub struct World {
     pub bodies: Vec<Body>,
+    /// 形状资产（凸包点集 / 静态三角网格 / 复合部件），由 add_*_asset 追加，不随快照重置。
+    pub assets: Assets,
     pub(crate) free:  Vec<u32>,
     pub gravity: Vec3,
     pub velocity_iterations: u32,
@@ -93,6 +98,10 @@ pub struct World {
     pub(crate) spring_free:  Vec<u32>,
     pub(crate) order:  Vec<u32>,
     pub(crate) sap_dirty:  bool,
+    /// 是否启用岛屿并行求解（与串行逐位一致；无激活关节的接触岛跨线程并行）。
+    pub parallel_enabled: bool,
+    /// 并行线程数（0 = 自动取 CPU 核数）。
+    pub parallel_threads: u32,
     pub(crate) pairs:  Vec<(u32, u32)>,
     pub(crate) manifolds:  Vec<Manifold>,
     pub(crate) contacts:  Vec<ContactInfo>,
@@ -108,6 +117,12 @@ pub struct World {
     pub(crate) rigid_joints:  Vec<RigidJoint>,
     pub(crate) rigid_free:  Vec<u32>,
     pub(crate) rigid_data:  Vec<RigidSolverData>,
+    pub(crate) hinge_joints:  Vec<HingeJoint>,
+    pub(crate) hinge_free:  Vec<u32>,
+    pub(crate) hinge_data:  Vec<HingeSolverData>,
+    pub(crate) slider_joints:  Vec<SliderJoint>,
+    pub(crate) slider_free:  Vec<u32>,
+    pub(crate) slider_data:  Vec<SliderSolverData>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -123,6 +138,7 @@ impl World {
     pub fn new() -> World {
         World {
             bodies: Vec::new(),
+            assets: Assets::default(),
             free: Vec::new(),
             gravity: Vec3::new(0.0, -9.81, 0.0),
             velocity_iterations: 10,
@@ -152,6 +168,8 @@ impl World {
             max_speed: 0.0,
             gyroscopic_enabled: false,
             sap_dirty: true,
+            parallel_enabled: false,
+            parallel_threads: 0,
             field_cutoff: 0.0,
             last_step_dt_clamped: false,
             last_step_dt: 0.0,
@@ -179,6 +197,12 @@ impl World {
             rigid_joints: Vec::new(),
             rigid_free: Vec::new(),
             rigid_data: Vec::new(),
+            hinge_joints: Vec::new(),
+            hinge_free: Vec::new(),
+            hinge_data: Vec::new(),
+            slider_joints: Vec::new(),
+            slider_free: Vec::new(),
+            slider_data: Vec::new(),
         }
     }
 
@@ -415,6 +439,119 @@ impl World {
         self.add_body(Shape::Capsule { radius, half_height }, density, pos, rot, kind)
     }
 
+    /// 圆柱体：沿局部 Y 轴，radius 截面半径、half_height 半高。
+    pub fn add_cylinder(&mut self, radius: f32, half_height: f32, density: f32, pos: Vec3, rot: Quat, kind: BodyKind) -> u32 {
+        if !(radius > 0.0) || !radius.is_finite() || !(half_height > 0.0) || !half_height.is_finite()
+            || !density.is_finite() || (kind == BodyKind::Dynamic && !(density > 0.0))
+            || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite()
+            || !rot.w.is_finite() || !rot.x.is_finite() || !rot.y.is_finite() || !rot.z.is_finite()
+        {
+            return 0;
+        }
+        self.add_body(Shape::Cylinder { radius, half_height }, density, pos, rot, kind)
+    }
+
+    /// 注册凸包点集资产，返回句柄（>=1；0 表示失败）。
+    pub fn add_hull_asset(&mut self, points: &[Vec3]) -> u32 {
+        self.assets.add_hull(points.to_vec())
+    }
+
+    pub fn add_hull(&mut self, hull_id: u32, density: f32, pos: Vec3, rot: Quat, kind: BodyKind) -> u32 {
+        let half = match self.assets.hull(hull_id) {
+            Some(h) => h.half,
+            None => return 0,
+        };
+        if !density.is_finite() || (kind == BodyKind::Dynamic && !(density > 0.0))
+            || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite()
+            || !rot.w.is_finite() || !rot.x.is_finite() || !rot.y.is_finite() || !rot.z.is_finite()
+        {
+            return 0;
+        }
+        self.add_body(Shape::ConvexHull { id: hull_id, half }, density, pos, rot, kind)
+    }
+
+    /// 注册三角网格资产（vertices 为 xyz 三元组展开，indices 每 3 个为一个三角形）。
+    pub fn add_mesh_asset(&mut self, vertices: &[f32], indices: &[u32]) -> u32 {
+        if vertices.len() % 3 != 0 || indices.len() % 3 != 0 || indices.is_empty() {
+            return 0;
+        }
+        let nverts = vertices.len() / 3;
+        let mut tris: Vec<[Vec3; 3]> = Vec::with_capacity(indices.len() / 3);
+        for tri in indices.chunks_exact(3) {
+            let mut v = [Vec3::ZERO; 3];
+            for k in 0..3 {
+                let i = tri[k] as usize;
+                if i >= nverts {
+                    return 0;
+                }
+                v[k] = Vec3::new(vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]);
+            }
+            tris.push(v);
+        }
+        self.assets.add_mesh(tris)
+    }
+
+    /// 静态三角网格刚体（只接受 Static / Kinematic）。
+    pub fn add_mesh(&mut self, mesh_id: u32, pos: Vec3, rot: Quat, kind: BodyKind) -> u32 {
+        if kind == BodyKind::Dynamic {
+            return 0;
+        }
+        let half = match self.assets.mesh(mesh_id) {
+            Some(m) => m.half,
+            None => return 0,
+        };
+        if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
+            return 0;
+        }
+        self.add_body(Shape::TriangleMesh { id: mesh_id, half }, 0.0, pos, rot, kind)
+    }
+
+    /// 注册复合形状资产：parts = (子形状, 局部位置, 局部旋转)，子形状限凸形状/圆柱/凸包。
+    pub fn add_compound_asset(&mut self, parts: &[(Shape, Vec3, Quat)]) -> u32 {
+        if parts.is_empty() || parts.len() > 64 {
+            return 0;
+        }
+        let mut half = Vec3::new(0.0, 0.0, 0.0);
+        let mut list: Vec<CompoundPart> = Vec::with_capacity(parts.len());
+        for &(shape, pos, rot) in parts {
+            let sh = match shape {
+                Shape::Sphere { radius } => Vec3::splat(radius.abs()),
+                Shape::Box { half } => half.abs(),
+                Shape::Capsule { radius, half_height } => {
+                    // 任意旋转下的保守界：half_height + radius 球界
+                    let rr = radius.abs() + half_height.abs();
+                    Vec3::splat(rr)
+                }
+                Shape::Cylinder { radius, half_height } => {
+                    let rr = radius.abs().max(half_height.abs());
+                    Vec3::splat(rr * 1.414)
+                }
+                Shape::ConvexHull { half, .. } => half.abs(),
+                _ => return 0,
+            };
+            // 部件局部 AABB 经部件旋转 + 平移后的保守界（用球界简化：取 sh.len() 投影到各轴）
+            let rr = sh.len();
+            half = half.max(pos.abs() + Vec3::splat(rr));
+            list.push(CompoundPart { shape, pos, rot });
+        }
+        let _ = &mut half;
+        self.assets.add_compound(list)
+    }
+
+    /// 复合形状刚体。
+    pub fn add_compound(&mut self, comp_id: u32, half: Vec3, density: f32, pos: Vec3, rot: Quat, kind: BodyKind) -> u32 {
+        if comp_id == 0 || self.assets.compound(comp_id).is_none() {
+            return 0;
+        }
+        if !density.is_finite() || (kind == BodyKind::Dynamic && !(density > 0.0))
+            || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite()
+            || !rot.w.is_finite() || !rot.x.is_finite() || !rot.y.is_finite() || !rot.z.is_finite()
+        {
+            return 0;
+        }
+        self.add_body(Shape::Compound { id: comp_id, half: half.abs() }, density, pos, rot, kind)
+    }
+
     pub fn add_body(&mut self, shape: Shape, density: f32, pos: Vec3, rot: Quat, kind: BodyKind) -> u32 {
         let (idx, gen) = if let Some(i) = self.free.pop() {
             (i as usize, self.bodies[i as usize].gen)
@@ -454,6 +591,16 @@ impl World {
                 }
             }
             for j in &mut self.rigid_joints {
+                if j.alive && (j.body_a == handle || j.body_b == handle) {
+                    j.alive = false;
+                }
+            }
+            for j in &mut self.hinge_joints {
+                if j.alive && (j.body_a == handle || j.body_b == handle) {
+                    j.alive = false;
+                }
+            }
+            for j in &mut self.slider_joints {
                 if j.alive && (j.body_a == handle || j.body_b == handle) {
                     j.alive = false;
                 }
@@ -565,13 +712,7 @@ impl World {
             if !b.alive {
                 continue;
             }
-            let hit = match b.shape {
-                Shape::Sphere { radius } => raycast_sphere(origin, dir, max_param, b.pos, radius, b.rot),
-                Shape::Box { half } => raycast_box(origin, dir, max_param, b.pos, b.rot, half),
-                Shape::Capsule { radius, half_height } => {
-                    raycast_capsule(origin, dir, max_param, b.pos, b.rot, radius, half_height)
-                }
-            };
+            let hit = raycast_body(b, &self.assets, origin, dir, max_param);
             if let Some((t_param, point, normal)) = hit {
                 let t = t_param * dir_len;
                 let better = match &best {
@@ -601,45 +742,7 @@ impl World {
             if !b.alive {
                 continue;
             }
-            let (dist, normal, surface) = match b.shape {
-                Shape::Sphere { radius } => {
-                    let r = radius.max(0.0);
-                    let d = point - b.pos;
-                    let l = d.len();
-                    if l > 1e-12 {
-                        let n = d * (1.0 / l);
-                        (l - r, n, b.pos + n * r)
-                    } else {
-                        (-r, Vec3::new(0.0, 1.0, 0.0), b.pos + Vec3::new(0.0, r, 0.0))
-                    }
-                }
-                Shape::Box { half } => {
-                    let h = half.abs();
-                    let inv = b.rot.conjugate();
-                    let q = inv.rotate(point - b.pos);
-                    let dist = crate::ccd::box_sdf(q, h);
-                    let n_local = crate::ccd::box_outward(q, h);
-                    let n = b.rot.rotate(n_local);
-                    (dist, n, point - n * dist)
-                }
-                Shape::Capsule { radius, half_height } => {
-                    let r = radius.max(0.0);
-                    let (a0, a1) = crate::collide::capsule_segment(b, half_height);
-                    let q = crate::collide::closest_point_on_segment(point, a0, a1);
-                    let delta = point - q;
-                    let l = delta.len();
-                    if l > 1e-12 {
-                        let n = delta * (1.0 / l);
-                        (l - r, n, q + n * r)
-                    } else {
-                        // 点位于轴线段上（内部）：取与轴垂直的任意外法线。
-                        let axis = b.rot.to_mat3().col(1);
-                        let helper = if axis.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
-                        let n = axis.cross(helper).normalized();
-                        (-r, n, q + n * r)
-                    }
-                }
-            };
+            let (dist, normal, surface) = query_body(b, &self.assets, point);
             let better = match &best {
                 None => true,
                 Some(prev) => dist < prev.distance,
@@ -705,6 +808,207 @@ impl World {
             self.rigid_joints[idx] = j;
         }
         handle
+    }
+
+    /// 铰链关节：锚点对齐 + 只允许绕 axis_a（a 局部轴）相对旋转。可选限位与马达（configure_hinge）。
+    pub fn add_hinge_joint(&mut self, a: u32, b: u32, local_a: Vec3, local_b: Vec3, axis_a: Vec3) -> u32 {
+        if a == b || self.body_index(a).is_none() || self.body_index(b).is_none() {
+            return 0;
+        }
+        let la = axis_a.len();
+        if la < 1e-6 || !la.is_finite() {
+            return 0;
+        }
+        if !local_a.x.is_finite() || !local_a.y.is_finite() || !local_a.z.is_finite()
+            || !local_b.x.is_finite() || !local_b.y.is_finite() || !local_b.z.is_finite()
+        {
+            return 0;
+        }
+        let ia = self.body_index(a).unwrap();
+        let ib = self.body_index(b).unwrap();
+        let ref_rel = self.bodies[ia].rot.conjugate().mul(self.bodies[ib].rot).normalize();
+        let (idx, gen) = if let Some(i) = self.hinge_free.pop() {
+            (i as usize, self.hinge_joints[i as usize].gen)
+        } else {
+            (self.hinge_joints.len(), 0)
+        };
+        let handle = ((gen & 0xffff) << 16) | ((idx as u32) + 1);
+        if handle == 0 {
+            self.hinge_free.push(idx as u32);
+            return 0;
+        }
+        let j = HingeJoint {
+            handle,
+            gen,
+            body_a: a,
+            body_b: b,
+            local_a,
+            local_b,
+            axis_a: axis_a * (1.0 / la),
+            ref_rel,
+            limit_enabled: false,
+            min_angle: 0.0,
+            max_angle: 0.0,
+            motor_enabled: false,
+            motor_speed: 0.0,
+            motor_max_torque: 0.0,
+            impulse_lin: [0.0; 3],
+            impulse_ang: [0.0; 2],
+            limit_impulse: 0.0,
+            motor_impulse: 0.0,
+            alive: true,
+        };
+        if idx == self.hinge_joints.len() {
+            self.hinge_joints.push(j);
+        } else {
+            self.hinge_joints[idx] = j;
+        }
+        handle
+    }
+
+    /// 配置铰链限制 / 马达：limit 单位弧度（min < max），motor_speed 为角速度（rad/s）。
+    pub fn configure_hinge(&mut self, handle: u32, limit_enabled: bool, min_angle: f32, max_angle: f32,
+                           motor_enabled: bool, motor_speed: f32, motor_max_torque: f32) -> bool {
+        let idx = (handle & 0xffff) as usize;
+        if idx == 0 || idx > self.hinge_joints.len() {
+            return false;
+        }
+        let j = &mut self.hinge_joints[idx - 1];
+        if !j.alive || j.handle != handle {
+            return false;
+        }
+        if !min_angle.is_finite() || !max_angle.is_finite() || min_angle > max_angle
+            || !motor_speed.is_finite() || !motor_max_torque.is_finite() || motor_max_torque < 0.0
+        {
+            return false;
+        }
+        j.limit_enabled = limit_enabled;
+        j.min_angle = min_angle;
+        j.max_angle = max_angle;
+        j.motor_enabled = motor_enabled;
+        j.motor_speed = motor_speed;
+        j.motor_max_torque = motor_max_torque;
+        true
+    }
+
+    pub fn remove_hinge_joint(&mut self, handle: u32) -> bool {
+        let idx = (handle & 0xffff) as usize;
+        if idx == 0 || idx > self.hinge_joints.len() {
+            return false;
+        }
+        let j = &mut self.hinge_joints[idx - 1];
+        if j.alive && j.handle == handle {
+            j.alive = false;
+            j.gen = j.gen.wrapping_add(1);
+            self.hinge_free.push((idx - 1) as u32);
+            return true;
+        }
+        false
+    }
+
+    pub fn hinge_joint_count(&self) -> usize {
+        self.hinge_joints.iter().filter(|j| j.alive).count()
+    }
+
+    /// 滑动关节：只允许沿 axis_a（a 局部轴）相对平移。可选行程限位与马达（configure_slider）。
+    pub fn add_slider_joint(&mut self, a: u32, b: u32, local_a: Vec3, local_b: Vec3, axis_a: Vec3) -> u32 {
+        if a == b || self.body_index(a).is_none() || self.body_index(b).is_none() {
+            return 0;
+        }
+        let la = axis_a.len();
+        if la < 1e-6 || !la.is_finite() {
+            return 0;
+        }
+        if !local_a.x.is_finite() || !local_a.y.is_finite() || !local_a.z.is_finite()
+            || !local_b.x.is_finite() || !local_b.y.is_finite() || !local_b.z.is_finite()
+        {
+            return 0;
+        }
+        let ia = self.body_index(a).unwrap();
+        let ib = self.body_index(b).unwrap();
+        let ref_rel = self.bodies[ia].rot.conjugate().mul(self.bodies[ib].rot).normalize();
+        let (idx, gen) = if let Some(i) = self.slider_free.pop() {
+            (i as usize, self.slider_joints[i as usize].gen)
+        } else {
+            (self.slider_joints.len(), 0)
+        };
+        let handle = ((gen & 0xffff) << 16) | ((idx as u32) + 1);
+        if handle == 0 {
+            self.slider_free.push(idx as u32);
+            return 0;
+        }
+        let j = SliderJoint {
+            handle,
+            gen,
+            body_a: a,
+            body_b: b,
+            local_a,
+            local_b,
+            axis_a: axis_a * (1.0 / la),
+            ref_rel,
+            limit_enabled: false,
+            min_pos: 0.0,
+            max_pos: 0.0,
+            motor_enabled: false,
+            motor_speed: 0.0,
+            motor_max_force: 0.0,
+            impulse_u: 0.0,
+            impulse_v: 0.0,
+            impulse_ang: [0.0; 3],
+            limit_impulse: 0.0,
+            motor_impulse: 0.0,
+            alive: true,
+        };
+        if idx == self.slider_joints.len() {
+            self.slider_joints.push(j);
+        } else {
+            self.slider_joints[idx] = j;
+        }
+        handle
+    }
+
+    /// 配置滑动限制 / 马达：limit 单位米，motor_speed 为线速度（m/s）。
+    pub fn configure_slider(&mut self, handle: u32, limit_enabled: bool, min_pos: f32, max_pos: f32,
+                            motor_enabled: bool, motor_speed: f32, motor_max_force: f32) -> bool {
+        let idx = (handle & 0xffff) as usize;
+        if idx == 0 || idx > self.slider_joints.len() {
+            return false;
+        }
+        let j = &mut self.slider_joints[idx - 1];
+        if !j.alive || j.handle != handle {
+            return false;
+        }
+        if !min_pos.is_finite() || !max_pos.is_finite() || min_pos > max_pos
+            || !motor_speed.is_finite() || !motor_max_force.is_finite() || motor_max_force < 0.0
+        {
+            return false;
+        }
+        j.limit_enabled = limit_enabled;
+        j.min_pos = min_pos;
+        j.max_pos = max_pos;
+        j.motor_enabled = motor_enabled;
+        j.motor_speed = motor_speed;
+        j.motor_max_force = motor_max_force;
+        true
+    }
+
+    pub fn remove_slider_joint(&mut self, handle: u32) -> bool {
+        let idx = (handle & 0xffff) as usize;
+        if idx == 0 || idx > self.slider_joints.len() {
+            return false;
+        }
+        let j = &mut self.slider_joints[idx - 1];
+        if j.alive && j.handle == handle {
+            j.alive = false;
+            j.gen = j.gen.wrapping_add(1);
+            self.slider_free.push((idx - 1) as u32);
+            return true;
+        }
+        false
+    }
+
+    pub fn slider_joint_count(&self) -> usize {
+        self.slider_joints.iter().filter(|j| j.alive).count()
     }
 
     pub fn remove_rigid_joint(&mut self, handle: u32) -> bool {
@@ -1294,7 +1598,7 @@ impl World {
             let m = {
                 let a = &self.bodies[ai as usize];
                 let b = &self.bodies[bi as usize];
-                collide(a, ai, b, bi)
+                collide(a, ai, b, bi, &self.assets)
             };
             if let Some(m) = m {
                 let a = &self.bodies[ai as usize];
@@ -1447,6 +1751,50 @@ impl World {
     }
 
     fn prepare_joints(&mut self, h: f32) {
+        self.hinge_data.clear();
+        for ji in 0..self.hinge_joints.len() {
+            let mut j = self.hinge_joints[ji];
+            if !j.alive {
+                continue;
+            }
+            let (ai, bi) = match (self.body_index(j.body_a), self.body_index(j.body_b)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => continue,
+            };
+            // 马达/限位冲量按子步重置（只约束本子步内的速度目标）
+            j.motor_impulse = 0.0;
+            j.limit_impulse = 0.0;
+            if j.motor_enabled {
+                // 马达驱动的关节保持唤醒，避免驱动体在零重力下被休眠冻结
+                self.bodies[ai].wake();
+                self.bodies[bi].wake();
+            }
+            if let Some(d) = prepare_hinge(&mut self.bodies, ai, bi, &mut j, ji, h, self.warm_start_enabled) {
+                self.hinge_joints[ji] = j;
+                self.hinge_data.push(d);
+            }
+        }
+        self.slider_data.clear();
+        for ji in 0..self.slider_joints.len() {
+            let mut j = self.slider_joints[ji];
+            if !j.alive {
+                continue;
+            }
+            let (ai, bi) = match (self.body_index(j.body_a), self.body_index(j.body_b)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => continue,
+            };
+            j.motor_impulse = 0.0;
+            j.limit_impulse = 0.0;
+            if j.motor_enabled {
+                self.bodies[ai].wake();
+                self.bodies[bi].wake();
+            }
+            if let Some(d) = prepare_slider(&mut self.bodies, ai, bi, &mut j, ji, h, self.warm_start_enabled) {
+                self.slider_joints[ji] = j;
+                self.slider_data.push(d);
+            }
+        }
         self.rigid_data.clear();
         for ji in 0..self.rigid_joints.len() {
             let mut j = self.rigid_joints[ji];
@@ -1498,6 +1846,97 @@ impl World {
     }
 
     fn solve_joints(&mut self) {
+        for i in 0..self.hinge_data.len() {
+            let d = &self.hinge_data[i];
+            let ji = d.joint_index;
+            // SAFETY: 借用分离无法直接表达（d 借用 self.hinge_data 同时需 &mut self.bodies/joints），
+            // 此处复制必要的只读数据后直接使用裸指针场景——改为复制 d 所需字段。
+            let (ai, bi, u, v, k_u, k_v, bias_u, bias_v, axis, axis_k, limit_bias, has_limit) = (
+                d.ai, d.bi, d.u, d.v, d.k_u, d.k_v, d.bias_u, d.bias_v, d.axis, d.axis_k, d.limit_bias, d.has_limit_bias,
+            );
+            let anchor = d.anchor;
+            let mut jj = self.hinge_joints[ji];
+            {
+                // 锚点 3 轴
+                for ax in 0..3 {
+                    let n = Vec3::axis(ax);
+                    let vn = hinge_rel_vel(&self.bodies, ai, bi, anchor.ra, anchor.rb).dot(n);
+                    let dj = (anchor.bias[ax] - vn) * anchor.k[ax];
+                    jj.impulse_lin[ax] += dj;
+                    apply_pair(&mut self.bodies, ai, bi, n * dj, anchor.ra, anchor.rb);
+                }
+                for (slot, (dir, bias, kk)) in [(u, bias_u, k_u), (v, bias_v, k_v)].into_iter().enumerate() {
+                    let wrel = (self.bodies[bi].ang_vel - self.bodies[ai].ang_vel).dot(dir);
+                    let dj = (bias - wrel) * kk;
+                    jj.impulse_ang[slot] += dj;
+                    hinge_apply_ang(&mut self.bodies, ai, bi, dir * dj);
+                }
+                if has_limit {
+                    let wrel = (self.bodies[bi].ang_vel - self.bodies[ai].ang_vel).dot(axis);
+                    let dj = (limit_bias - wrel) * axis_k;
+                    let old = jj.limit_impulse;
+                    let new_imp = if limit_bias > 0.0 { (old + dj).max(0.0) } else { (old + dj).min(0.0) };
+                    let d_imp = new_imp - old;
+                    jj.limit_impulse = new_imp;
+                    hinge_apply_ang(&mut self.bodies, ai, bi, axis * d_imp);
+                } else {
+                    jj.limit_impulse = 0.0;
+                }
+                if jj.motor_enabled && jj.motor_max_torque > 0.0 {
+                    let wrel = (self.bodies[bi].ang_vel - self.bodies[ai].ang_vel).dot(axis);
+                    let dj = (jj.motor_speed - wrel) * axis_k;
+                    // 每迭代独立限幅：力矩上限 = max_torque × 子步时长
+                    let max_imp = jj.motor_max_torque * (1.0 / 120.0_f32);
+                    let d_imp = dj.clamp(-max_imp, max_imp);
+                    jj.motor_impulse = d_imp;
+                    hinge_apply_ang(&mut self.bodies, ai, bi, axis * d_imp);
+                }
+            }
+            self.hinge_joints[ji] = jj;
+        }
+        for i in 0..self.slider_data.len() {
+            let d = &self.slider_data[i];
+            let ji = d.joint_index;
+            let (ai, bi, ra, rb, axis, u, v, k_u, k_v, bias_u, bias_v, axis_k, limit_bias, has_limit, ang_bias, ang_k) = (
+                d.ai, d.bi, d.ra, d.rb, d.axis, d.u, d.v, d.k_u, d.k_v, d.bias_u, d.bias_v, d.axis_k, d.limit_bias, d.has_limit_bias, d.ang_bias, d.ang_k,
+            );
+            let mut jj = self.slider_joints[ji];
+            {
+                for (slot, (dir, bias, kk)) in [(u, bias_u, k_u), (v, bias_v, k_v)].into_iter().enumerate() {
+                    let vn = hinge_rel_vel(&self.bodies, ai, bi, ra, rb).dot(dir);
+                    let dj = (bias - vn) * kk;
+                    if slot == 0 { jj.impulse_u += dj; } else { jj.impulse_v += dj; }
+                    apply_pair(&mut self.bodies, ai, bi, dir * dj, ra, rb);
+                }
+                for k in 0..3 {
+                    let ax = Vec3::axis(k);
+                    let wrel = (self.bodies[bi].ang_vel - self.bodies[ai].ang_vel).dot(ax);
+                    let dj = (ang_bias.component(k) - wrel) * ang_k.component(k);
+                    jj.impulse_ang[k] += dj;
+                    hinge_apply_ang(&mut self.bodies, ai, bi, ax * dj);
+                }
+                if has_limit {
+                    let vn = hinge_rel_vel(&self.bodies, ai, bi, ra, rb).dot(axis);
+                    let dj = (limit_bias - vn) * axis_k;
+                    let old = jj.limit_impulse;
+                    let new_imp = if limit_bias > 0.0 { (old + dj).max(0.0) } else { (old + dj).min(0.0) };
+                    let d_imp = new_imp - old;
+                    jj.limit_impulse = new_imp;
+                    apply_pair(&mut self.bodies, ai, bi, axis * d_imp, ra, rb);
+                } else {
+                    jj.limit_impulse = 0.0;
+                }
+                if jj.motor_enabled && jj.motor_max_force > 0.0 {
+                    let vn = hinge_rel_vel(&self.bodies, ai, bi, ra, rb).dot(axis);
+                    let dj = (jj.motor_speed - vn) * axis_k;
+                    let max_imp = jj.motor_max_force * (1.0 / 120.0_f32);
+                    let d_imp = dj.clamp(-max_imp, max_imp);
+                    jj.motor_impulse = d_imp;
+                    apply_pair(&mut self.bodies, ai, bi, axis * d_imp, ra, rb);
+                }
+            }
+            self.slider_joints[ji] = jj;
+        }
         for i in 0..self.rigid_data.len() {
             let d = self.rigid_data[i];
             let ji = d.joint_index;
@@ -1576,6 +2015,10 @@ impl World {
     }
 
     fn solve_velocity(&mut self) {
+        if self.parallel_enabled && self.manifolds.len() >= 512 {
+            self.solve_velocity_parallel();
+            return;
+        }
         let mcount = self.manifolds.len();
         for _ in 0..self.velocity_iterations {
             for mi in 0..mcount {
@@ -1583,44 +2026,134 @@ impl World {
                 if manifold_is_sensor(&self.bodies, &m) {
                     continue;
                 }
-                let ai = m.a as usize;
-                let bi = m.b as usize;
-                let n = m.normal;
-                for pi in 0..m.count {
-                    let p = &mut m.points[pi];
-                    let vn = rel_vel(&self.bodies, ai, bi, p.ra, p.rb).dot(n);
-                    let dj = (p.bias - vn) * p.mass_n;
-                    let new_imp = (p.normal_impulse + dj).max(0.0);
-                    let dj = new_imp - p.normal_impulse;
-                    p.normal_impulse = new_imp;
-                    apply_pair(&mut self.bodies, ai, bi, n * dj, p.ra, p.rb);
-                    for ti in 0..2 {
-                        let t = m.tangent[ti];
-                        let vt = rel_vel(&self.bodies, ai, bi, p.ra, p.rb).dot(t);
-                        let djt = -vt * p.mass_t[ti];
-                        let old = p.tangent_impulse[ti];
-                        let static_limit = m.static_friction * p.normal_impulse;
-                        // Stribeck 摩擦曲线：低速滑动更粘、高速更滑，可复现粘滑（stick-slip）。
-                        let vs = self.bodies[ai].stribeck_velocity.max(self.bodies[bi].stribeck_velocity);
-                        let kinetic_mu = if vs > 0.0 && m.static_friction > m.friction {
-                            let s = vt / vs;
-                            m.friction + (m.static_friction - m.friction) * (-s * s).exp()
-                        } else {
-                            m.friction
-                        };
-                        let kinetic_limit = kinetic_mu * p.normal_impulse;
-                        // 静摩擦可完全锁住切向滑移；超出静摩擦上限后转为动摩擦。
-                        let max_f = if (old + djt).abs() <= static_limit {
-                            static_limit
-                        } else {
-                            kinetic_limit
-                        };
-                        let new_t = (old + djt).clamp(-max_f, max_f);
-                        let djt = new_t - old;
-                        p.tangent_impulse[ti] = new_t;
-                        apply_pair(&mut self.bodies, ai, bi, t * djt, p.ra, p.rb);
-                    }
+                solve_one_manifold_velocity(&mut self.bodies, &mut m);
+                self.manifolds[mi] = m;
+            }
+            self.solve_joints();
+        }
+    }
+
+    /// 岛屿并行速度求解：接触连通分量互不共享刚体 → 数据竞争自由；
+    /// 每个流形的运算序列与串行完全一致 → 结果与串行**逐位相同**（确定性并行）。
+    fn solve_velocity_parallel(&mut self) {
+        let nb = self.bodies.len();
+        let mut parent: Vec<u32> = (0..nb as u32).collect();
+        #[inline]
+        fn find(parent: &mut [u32], mut x: u32) -> u32 {
+            while parent[x as usize] != x {
+                let p = parent[x as usize];
+                parent[x as usize] = parent[p as usize];
+                x = parent[x as usize];
+            }
+            x
+        }
+        // 标记与任意激活关节相连的刚体：其接触保持串行（与关节迭代顺序一致）
+        let mut joint_bound = vec![false; nb];
+        {
+            let mark = |id: u32, bound: &mut Vec<bool>| {
+                if let Some(i) = self.body_index(id) {
+                    bound[i] = true;
                 }
+            };
+            for j in &self.rigid_joints {
+                if j.alive {
+                    mark(j.body_a, &mut joint_bound);
+                    mark(j.body_b, &mut joint_bound);
+                }
+            }
+            for j in &self.hinge_joints {
+                if j.alive {
+                    mark(j.body_a, &mut joint_bound);
+                    mark(j.body_b, &mut joint_bound);
+                }
+            }
+            for j in &self.slider_joints {
+                if j.alive {
+                    mark(j.body_a, &mut joint_bound);
+                    mark(j.body_b, &mut joint_bound);
+                }
+            }
+            for j in &self.joints {
+                if j.alive {
+                    mark(j.body_a, &mut joint_bound);
+                    mark(j.body_b, &mut joint_bound);
+                }
+            }
+        }
+        let mut serial: Vec<usize> = Vec::new();
+        // 第一遍：对非关节接触做并查集 union
+        for (mi, m) in self.manifolds.iter().enumerate() {
+            if manifold_is_sensor(&self.bodies, m) {
+                continue;
+            }
+            let (a, b) = (m.a as usize, m.b as usize);
+            if joint_bound[a] || joint_bound[b] {
+                serial.push(mi);
+                continue;
+            }
+            let ra = find(&mut parent, a as u32);
+            let rb = find(&mut parent, b as u32);
+            if ra != rb {
+                let lo = ra.min(rb);
+                let hi = ra.max(rb);
+                parent[hi as usize] = lo;
+            }
+        }
+        // 第二遍：按最终根分组（同岛共享同一 root → 同任务；不同岛刚体集合不相交 → 并行安全）
+        let mut merged: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+        for (mi, m) in self.manifolds.iter().enumerate() {
+            if manifold_is_sensor(&self.bodies, m) {
+                continue;
+            }
+            let (a, b) = (m.a as usize, m.b as usize);
+            if joint_bound[a] || joint_bound[b] {
+                continue;
+            }
+            let root = find(&mut parent, m.a);
+            merged.entry(root).or_default().push(mi);
+        }
+        let mut islands: Vec<Vec<usize>> = merged.into_values().collect();
+        for v in islands.iter_mut() {
+            v.sort_unstable();
+        }
+        let threads = if self.parallel_threads == 0 {
+            std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1)
+        } else {
+            self.parallel_threads as usize
+        }
+        .max(1)
+        .min(islands.len().max(1));
+        let iters = self.velocity_iterations;
+        // SAFETY：各 island 的 manifold 集合及所涉刚体互不相交（union-find 保证），
+        // 不同线程写互斥的 manifolds 槽位与 bodies 元素；任务按原子游标动态领取。
+        let bodies_addr = self.bodies.as_mut_ptr() as usize;
+        let man_addr = self.manifolds.as_mut_ptr() as usize;
+        let next = core::sync::atomic::AtomicUsize::new(0);
+        let islands_ref = &islands;
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    let idx = next.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    if idx >= islands_ref.len() {
+                        break;
+                    }
+                    unsafe {
+                        let bodies = core::slice::from_raw_parts_mut(bodies_addr as *mut Body, nb);
+                        for _ in 0..iters {
+                            for &mi in islands_ref[idx].iter() {
+                                let m = &mut *(man_addr as *mut Manifold).add(mi);
+                                solve_one_manifold_velocity(bodies, m);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        // 串行部分（与关节相关的接触）：保持「先接触后关节」的原始迭代顺序
+        for _ in 0..iters {
+            for &mi in serial.iter() {
+                let mut m = self.manifolds[mi];
+                solve_one_manifold_velocity(&mut self.bodies, &mut m);
                 self.manifolds[mi] = m;
             }
             self.solve_joints();
@@ -1628,6 +2161,10 @@ impl World {
     }
 
     fn solve_position(&mut self) {
+        if self.parallel_enabled && self.manifolds.len() >= 512 {
+            self.solve_position_parallel();
+            return;
+        }
         let mcount = self.manifolds.len();
         for _ in 0..self.position_iterations {
             for mi in 0..mcount {
@@ -1635,21 +2172,77 @@ impl World {
                 if manifold_is_sensor(&self.bodies, &m) {
                     continue;
                 }
-                let ai = m.a as usize;
-                let bi = m.b as usize;
-                let n = m.normal;
-                for pi in 0..m.count {
-                    let p = &mut m.points[pi];
-                    let vn = pseudo_rel(&self.bodies, ai, bi, p.ra, p.rb).dot(n);
-                    let dj = (p.bias_pos - vn) * p.mass_n;
-                    let new_imp = (p.pseudo_impulse + dj).max(0.0);
-                    let dj = new_imp - p.pseudo_impulse;
-                    p.pseudo_impulse = new_imp;
-                    apply_pair_pseudo(&mut self.bodies, ai, bi, n * dj, p.ra, p.rb);
-                }
+                solve_one_manifold_position(&mut self.bodies, &mut m);
                 self.manifolds[mi] = m;
             }
         }
+    }
+
+    fn solve_position_parallel(&mut self) {
+        let nb = self.bodies.len();
+        let mut parent: Vec<u32> = (0..nb as u32).collect();
+        #[inline]
+        fn find(parent: &mut [u32], mut x: u32) -> u32 {
+            while parent[x as usize] != x {
+                let p = parent[x as usize];
+                parent[x as usize] = parent[p as usize];
+                x = parent[x as usize];
+            }
+            x
+        }
+        for m in self.manifolds.iter() {
+            if manifold_is_sensor(&self.bodies, m) {
+                continue;
+            }
+            let (a, b) = (m.a as usize, m.b as usize);
+            let ra = find(&mut parent, a as u32);
+            let rb = find(&mut parent, b as u32);
+            if ra != rb {
+                let lo = ra.min(rb);
+                let hi = ra.max(rb);
+                parent[hi as usize] = lo;
+            }
+        }
+        let mut merged: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+        for (mi, m) in self.manifolds.iter().enumerate() {
+            if manifold_is_sensor(&self.bodies, m) {
+                continue;
+            }
+            let root = find(&mut parent, m.a);
+            merged.entry(root).or_default().push(mi);
+        }
+        let islands: Vec<Vec<usize>> = merged.into_values().collect();
+        let threads = if self.parallel_threads == 0 {
+            std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1)
+        } else {
+            self.parallel_threads as usize
+        }
+        .max(1)
+        .min(islands.len().max(1));
+        let iters = self.position_iterations;
+        let bodies_addr = self.bodies.as_mut_ptr() as usize;
+        let man_addr = self.manifolds.as_mut_ptr() as usize;
+        let next = core::sync::atomic::AtomicUsize::new(0);
+        let islands_ref = &islands;
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    let idx = next.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    if idx >= islands_ref.len() {
+                        break;
+                    }
+                    unsafe {
+                        let bodies = core::slice::from_raw_parts_mut(bodies_addr as *mut Body, nb);
+                        for _ in 0..iters {
+                            for &mi in islands_ref[idx].iter() {
+                                let m = &mut *(man_addr as *mut Manifold).add(mi);
+                                solve_one_manifold_position(bodies, m);
+                            }
+                        }
+                    }
+                });
+            }
+        });
     }
 
     fn integrate_positions(&mut self, h: f32) {
@@ -1857,13 +2450,7 @@ impl World {
             if !b.alive {
                 continue;
             }
-            let hit = match b.shape {
-                Shape::Sphere { radius } => raycast_sphere(origin, dir, max_param, b.pos, radius, b.rot),
-                Shape::Box { half } => raycast_box(origin, dir, max_param, b.pos, b.rot, half),
-                Shape::Capsule { radius, half_height } => {
-                    raycast_capsule(origin, dir, max_param, b.pos, b.rot, radius, half_height)
-                }
-            };
+            let hit = raycast_body(b, &self.assets, origin, dir, max_param);
             if let Some((t_param, point, normal)) = hit {
                 out.push(RayHit { handle: b.handle, t: t_param * dir_len, point, normal });
             }
@@ -1890,7 +2477,7 @@ impl World {
             {
                 continue;
             }
-            if Self::shape_distance(b, center) <= radius {
+            if Self::shape_distance(b, center, &self.assets) <= radius {
                 out.push(b.handle);
             }
         }
@@ -1918,7 +2505,7 @@ impl World {
     }
 
     /// 点到刚体形状的有符号距离（外部为正、内部为负）。
-    fn shape_distance(b: &Body, point: Vec3) -> f32 {
+    fn shape_distance(b: &Body, point: Vec3, assets: &Assets) -> f32 {
         match b.shape {
             Shape::Sphere { radius } => {
                 let d = point - b.pos;
@@ -1929,7 +2516,83 @@ impl World {
                 let (a0, a1) = crate::collide::capsule_segment(b, half_height);
                 (crate::collide::closest_point_on_segment(point, a0, a1) - point).len() - radius.max(0.0)
             }
+            Shape::Cylinder { radius, half_height } => {
+                let q = b.rot.conjugate().rotate(point - b.pos);
+                cyl_sdf_local(q, radius.max(0.0), half_height.max(0.0))
+            }
+            _ => {
+                let (dist, _, _) = query_body(b, assets, point);
+                dist
+            }
         }
+    }
+
+    /// 调试线框数据：把全部刚体的形状线框 / 接触点 / 关节连线输出为线段端点列表（每 6 个 f32 一条线）。
+    pub fn debug_lines(&self, out: &mut Vec<f32>) {
+        out.clear();
+        for b in &self.bodies {
+            if !b.alive {
+                continue;
+            }
+            // AABB 12 边
+            let (lo, hi) = (b.aabb_min, b.aabb_max);
+            let c = |i: usize| Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            );
+            for i in 0..8 {
+                for k in [1usize, 2, 4] {
+                    if i & k == 0 {
+                        let p = c(i);
+                        let q = c(i | k);
+                        out.extend_from_slice(&[p.x, p.y, p.z, q.x, q.y, q.z]);
+                    }
+                }
+            }
+            // 形状特征线：球/胶囊/圆柱 -> 三正交轴；盒/凸包等 -> 顶点对
+            match b.shape {
+                Shape::Sphere { radius } => {
+                    for ax in 0..3 {
+                        let d = Vec3::axis(ax) * radius;
+                        let p = b.pos - d;
+                        let q = b.pos + d;
+                        out.extend_from_slice(&[p.x, p.y, p.z, q.x, q.y, q.z]);
+                    }
+                }
+                Shape::Capsule { radius, half_height } => {
+                    let axis = b.rot.to_mat3().col(1);
+                    let p = b.pos - axis * (half_height + radius);
+                    let q = b.pos + axis * (half_height + radius);
+                    out.extend_from_slice(&[p.x, p.y, p.z, q.x, q.y, q.z]);
+                }
+                _ => {}
+            }
+        }
+        // 接触点：以法线为方向的短线
+        for c in &self.contacts {
+            let p = Vec3::new(c.px, c.py, c.pz);
+            let n = Vec3::new(c.nx, c.ny, c.nz) * 0.15;
+            out.extend_from_slice(&[p.x, p.y, p.z, p.x + n.x, p.y + n.y, p.z + n.z]);
+        }
+    }
+
+    /// 浮点原点重定位：把所有坐标平移 -origin（大世界数值精度维护），
+    /// 局部锚点 / 关节参考不变。返回实际平移向量。
+    pub fn rebase(&mut self, origin: Vec3) -> Vec3 {
+        if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
+            return Vec3::ZERO;
+        }
+        for b in &mut self.bodies {
+            if !b.alive {
+                continue;
+            }
+            b.pos = b.pos - origin;
+            b.aabb_min = b.aabb_min - origin;
+            b.aabb_max = b.aabb_max - origin;
+        }
+        self.sap_dirty = true;
+        origin
     }
 
     pub fn body_count(&self) -> usize {
@@ -2007,6 +2670,91 @@ fn pseudo_rel(bodies: &[Body], ai: usize, bi: usize, ra: Vec3, rb: Vec3) -> Vec3
     let a = &bodies[ai];
     let b = &bodies[bi];
     (b.pseudo_vel + b.pseudo_ang_vel.cross(rb)) - (a.pseudo_vel + a.pseudo_ang_vel.cross(ra))
+}
+
+#[inline]
+fn hinge_rel_vel(bodies: &[Body], ai: usize, bi: usize, ra: Vec3, rb: Vec3) -> Vec3 {
+    rel_vel(bodies, ai, bi, ra, rb)
+}
+
+#[inline]
+fn hinge_apply_ang(bodies: &mut [Body], ai: usize, bi: usize, impulse: Vec3) {
+    {
+        let a = &mut bodies[ai];
+        if a.inv_mass > 0.0 {
+            a.ang_vel -= a.inv_inertia_world.mul_vec(impulse);
+        }
+    }
+    {
+        let b = &mut bodies[bi];
+        if b.inv_mass > 0.0 {
+            b.ang_vel += b.inv_inertia_world.mul_vec(impulse);
+        }
+    }
+}
+
+/// 单个接触流形的一次速度迭代（串行 / 并行共用，保证逐位一致）。
+#[inline]
+fn solve_one_manifold_velocity(bodies: &mut [Body], m: &mut Manifold) {
+    if m.count == 0 {
+        return;
+    }
+    let ai = m.a as usize;
+    let bi = m.b as usize;
+    let n = m.normal;
+    for pi in 0..m.count {
+        let p = &mut m.points[pi];
+        let vn = rel_vel(bodies, ai, bi, p.ra, p.rb).dot(n);
+        let dj = (p.bias - vn) * p.mass_n;
+        let new_imp = (p.normal_impulse + dj).max(0.0);
+        let dj = new_imp - p.normal_impulse;
+        p.normal_impulse = new_imp;
+        apply_pair(bodies, ai, bi, n * dj, p.ra, p.rb);
+        for ti in 0..2 {
+            let t = m.tangent[ti];
+            let vt = rel_vel(bodies, ai, bi, p.ra, p.rb).dot(t);
+            let djt = -vt * p.mass_t[ti];
+            let old = p.tangent_impulse[ti];
+            let static_limit = m.static_friction * p.normal_impulse;
+            let vs = bodies[ai].stribeck_velocity.max(bodies[bi].stribeck_velocity);
+            let kinetic_mu = if vs > 0.0 && m.static_friction > m.friction {
+                let s = vt / vs;
+                m.friction + (m.static_friction - m.friction) * (-s * s).exp()
+            } else {
+                m.friction
+            };
+            let kinetic_limit = kinetic_mu * p.normal_impulse;
+            let max_f = if (old + djt).abs() <= static_limit {
+                static_limit
+            } else {
+                kinetic_limit
+            };
+            let new_t = (old + djt).clamp(-max_f, max_f);
+            let djt = new_t - old;
+            p.tangent_impulse[ti] = new_t;
+            apply_pair(bodies, ai, bi, t * djt, p.ra, p.rb);
+        }
+    }
+}
+
+/// 单个接触流形的一次位置（伪速度）迭代。
+#[inline]
+fn solve_one_manifold_position(bodies: &mut [Body], m: &mut Manifold) {
+    if m.count == 0 {
+        return;
+    }
+    let ai = m.a as usize;
+    let bi = m.b as usize;
+    let n = m.normal;
+    for pi in 0..m.count {
+        let p = &mut m.points[pi];
+        let vn = pseudo_rel(bodies, ai, bi, p.ra, p.rb).dot(n);
+        let dj = (p.bias_pos - vn) * p.mass_n;
+        let new_imp = (p.pseudo_impulse + dj).max(0.0);
+        let dj = new_imp - p.pseudo_impulse;
+        p.pseudo_impulse = new_imp;
+        apply_pair_pseudo(bodies, ai, bi, n * dj, p.ra, p.rb);
+    }
 }
 
 #[inline]
@@ -2207,6 +2955,513 @@ fn raycast_capsule(origin: Vec3, dir: Vec3, max_t: f32, center: Vec3, rot: Quat,
     best
 }
 
+/// 局部圆柱 SDF（Y 轴）。
+pub(crate) fn cyl_sdf_local(q: Vec3, r: f32, h: f32) -> f32 {
+    let rad = (q.x * q.x + q.z * q.z).sqrt();
+    let dx = rad - r;
+    let dy = q.y.abs() - h;
+    let ox = dx.max(0.0);
+    let oy = dy.max(0.0);
+    if ox > 0.0 || oy > 0.0 {
+        (ox * ox + oy * oy).sqrt()
+    } else {
+        dx.max(dy)
+    }
+}
+
+pub(crate) fn cyl_outward_local(q: Vec3, r: f32, h: f32) -> Vec3 {
+    let rad = (q.x * q.x + q.z * q.z).sqrt();
+    let (rx, rz) = if rad > 1e-9 { (q.x / rad, q.z / rad) } else { (1.0, 0.0) };
+    let dx = rad - r;
+    let dy = q.y.abs() - h;
+    let sgn = if q.y >= 0.0 { 1.0 } else { -1.0 };
+    if dx > 0.0 || dy > 0.0 {
+        let v = Vec3::new(rx * dx.max(0.0), sgn * dy.max(0.0), rz * dx.max(0.0));
+        let l = v.len();
+        if l > 1e-9 { v * (1.0 / l) } else { Vec3::new(0.0, sgn, 0.0) }
+    } else if dx >= dy {
+        Vec3::new(rx, 0.0, rz)
+    } else {
+        Vec3::new(0.0, sgn, 0.0)
+    }
+}
+
+/// 射线与圆柱：侧面二次方程 + 两端盖圆盘。
+fn raycast_cylinder(origin: Vec3, dir: Vec3, max_t: f32, center: Vec3, rot: Quat, radius: f32, half_height: f32) -> Option<(f32, Vec3, Vec3)> {
+    let r = radius.max(0.0);
+    let h = half_height.max(0.0);
+    let inv = rot.conjugate();
+    let p = inv.rotate(origin - center);
+    let v = inv.rotate(dir);
+    let mut best: Option<(f32, Vec3, Vec3)> = None;
+    let consider = |t: f32, _pl: Vec3, nl: Vec3, best: &mut Option<(f32, Vec3, Vec3)>| {
+        if t >= 0.0 && t <= max_t && best.map_or(true, |(bt, _, _)| t < bt) {
+            *best = Some((t, origin + dir * t, rot.rotate(nl)));
+        }
+    };
+    // 侧面：(px + t vx)^2 + (pz + t vz)^2 = r^2
+    let a = v.x * v.x + v.z * v.z;
+    let b = p.x * v.x + p.z * v.z;
+    let c = p.x * p.x + p.z * p.z - r * r;
+    if a > 1e-12 {
+        let disc = b * b - a * c;
+        if disc >= 0.0 {
+            let sq = disc.sqrt();
+            for t in [(-b - sq) / a, (-b + sq) / a] {
+                let y = p.y + v.y * t;
+                if y.abs() <= h && t >= 0.0 {
+                    let q = p + v * t;
+                    let rad = (q.x * q.x + q.z * q.z).sqrt();
+                    let (rx, rz) = if rad > 1e-9 { (q.x / rad, q.z / rad) } else { (1.0, 0.0) };
+                    consider(t, q, Vec3::new(rx, 0.0, rz), &mut best);
+                }
+            }
+        }
+        // 起点在侧面内（c <= 0 且 |p.y|<=h）
+        if c <= 0.0 && p.y.abs() <= h {
+            let rad = (p.x * p.x + p.z * p.z).sqrt();
+            let (rx, rz) = if rad > 1e-9 { (p.x / rad, p.z / rad) } else { (1.0, 0.0) };
+            consider(0.0, p, Vec3::new(rx, 0.0, rz), &mut best);
+        }
+    }
+    // 端盖
+    if v.y.abs() > 1e-12 {
+        for sgn in [1.0f32, -1.0f32] {
+            let t = (sgn * h - p.y) / v.y;
+            if t >= 0.0 && t <= max_t {
+                let q = p + v * t;
+                if q.x * q.x + q.z * q.z <= r * r {
+                    consider(t, q, Vec3::new(0.0, sgn, 0.0), &mut best);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// 完整形状射线（含圆柱 / 资产形状）。t_param 为以 dir 长度为单位的参数（调用方换算）。
+fn raycast_body(b: &Body, assets: &Assets, origin: Vec3, dir: Vec3, max_param: f32) -> Option<(f32, Vec3, Vec3)> {
+    match b.shape {
+        Shape::Sphere { radius } => raycast_sphere(origin, dir, max_param, b.pos, radius, b.rot),
+        Shape::Box { half } => raycast_box(origin, dir, max_param, b.pos, b.rot, half),
+        Shape::Capsule { radius, half_height } => raycast_capsule(origin, dir, max_param, b.pos, b.rot, radius, half_height),
+        Shape::Cylinder { radius, half_height } => raycast_cylinder(origin, dir, max_param, b.pos, b.rot, radius, half_height),
+        Shape::ConvexHull { id, half } => match assets.hull(id) {
+            Some(hull) => raycast_convex(origin, dir, max_param, &hull.points, b.pos, b.rot, half),
+            None => None,
+        },
+        Shape::TriangleMesh { id, .. } => match assets.mesh(id) {
+            Some(mesh) => raycast_mesh(origin, dir, max_param, mesh, b.pos, b.rot),
+            None => None,
+        },
+        Shape::Compound { id, .. } => match assets.compound(id) {
+            Some(parts) => {
+                let mut best: Option<(f32, Vec3, Vec3)> = None;
+                for part in parts {
+                    let wp = b.pos + b.rot.rotate(part.pos);
+                    let wr = (b.rot.mul(part.rot)).normalize();
+                    let tb = Body { pos: wp, rot: wr, shape: part.shape, ..*b };
+                    if let Some((t, p, n)) = raycast_body(&tb, assets, origin, dir, max_param) {
+                        if best.map_or(true, |(bt, _, _)| t < bt) {
+                            best = Some((t, p, n));
+                        }
+                    }
+                }
+                best
+            }
+            None => None,
+        },
+    }
+}
+
+/// 射线与凸包（保守前进：点到凸体 GJK 距离迭代逼近边界）。
+fn raycast_convex(origin: Vec3, dir: Vec3, max_param: f32, points: &[Vec3], pos: Vec3, rot: Quat, half: Vec3) -> Option<(f32, Vec3, Vec3)> {
+    // 先用局部 AABB slab 粗筛
+    let inv = rot.conjugate();
+    let p0 = inv.rotate(origin - pos);
+    let v = inv.rotate(dir);
+    let h = half.abs() + Vec3::splat(1e-4);
+    let mut lo = 0.0f32;
+    let mut hi = max_param;
+    for i in 0..3 {
+        let pi = p0.component(i);
+        let vi = v.component(i);
+        let e = h.component(i);
+        if vi.abs() < 1e-12 {
+            if pi.abs() > e {
+                return None;
+            }
+        } else {
+            let mut t1 = (-e - pi) / vi;
+            let mut t2 = (e - pi) / vi;
+            if t1 > t2 { core::mem::swap(&mut t1, &mut t2); }
+            lo = lo.max(t1);
+            hi = hi.min(t2);
+            if lo > hi {
+                return None;
+            }
+        }
+    }
+    let sup = |d: Vec3| -> Vec3 {
+        let ld = rot.conjugate().rotate(d);
+        let mut best = points[0];
+        let mut bd = best.dot(ld);
+        for q in points.iter().skip(1) {
+            let dd = q.dot(ld);
+            if dd > bd { bd = dd; best = *q; }
+        }
+        Vec3::ZERO + best // 局部支撑
+    };
+    // 保守前进：sphere(r→0) vs hull 的 GJK 距离
+    let mut t = lo.max(0.0);
+    let eps = 1e-4;
+    let step_dir_len = dir.len().max(1e-9);
+    for _ in 0..64 {
+        let pt = origin + dir * t;
+        let pt_local = inv.rotate(pt - pos);
+        // 点 vs 凸包距离与最近点
+        let res = crate::gjk::gjk(
+            &|d: Vec3| {
+                let l = d.len();
+                if l > 1e-12 { pt + d * (1e-6 / l) } else { pt }
+            },
+            &|d: Vec3| pos + rot.rotate(sup(d)),
+        );
+        if res.intersect || res.distance < eps {
+            let n = if res.distance > 1e-9 {
+                (pt - res.point_b).normalized()
+            } else {
+                // 内部起射：用局部 AABB 出射点法线近似
+                let out = h.abs() - Vec3::new(pt_local.x.abs(), pt_local.y.abs(), pt_local.z.abs());
+                let mut best = 0usize;
+                let mut bv = f32::MAX;
+                for k in 0..3 {
+                    let c = out.component(k);
+                    if c < bv { bv = c; best = k; }
+                }
+                let s = if pt_local.component(best) >= 0.0 { 1.0 } else { -1.0 };
+                rot.rotate(Vec3::axis(best) * s)
+            };
+            return Some((t, pt, n));
+        }
+        t += res.distance / step_dir_len;
+        if t > hi {
+            return None;
+        }
+    }
+    None
+}
+
+fn raycast_mesh(origin: Vec3, dir: Vec3, max_param: f32, mesh: &crate::assets::MeshAsset, pos: Vec3, rot: Quat) -> Option<(f32, Vec3, Vec3)> {
+    let inv = rot.conjugate();
+    let o = inv.rotate(origin - pos);
+    let d = inv.rotate(dir);
+    let mut best: Option<(f32, Vec3, Vec3)> = None;
+    let mut stack: Vec<u32> = Vec::with_capacity(64);
+    stack.push(0);
+    while let Some(ni) = stack.pop() {
+        let node = mesh.nodes[ni as usize];
+        let hit_box = ray_aabb_local(o, d, node.min, node.max, max_param);
+        if !hit_box {
+            continue;
+        }
+        if node.count > 0 {
+            for k in node.start..(node.start + node.count) {
+                let t = mesh.tris[k as usize];
+                if let Some((tt, nloc)) = ray_triangle_local(o, d, t[0], t[1], t[2]) {
+                    if tt >= 0.0 && tt <= max_param && best.map_or(true, |(bt, _, _)| tt < bt) {
+                        let point = origin + dir * tt;
+                        best = Some((tt, point, rot.rotate(nloc)));
+                    }
+                }
+            }
+        } else {
+            stack.push(node.left);
+            stack.push(node.right);
+        }
+    }
+    best
+}
+
+fn ray_aabb_local(o: Vec3, d: Vec3, min: Vec3, max: Vec3, max_t: f32) -> bool {
+    let mut tmin = 0.0f32;
+    let mut tmax = max_t;
+    for i in 0..3 {
+        let pi = o.component(i);
+        let vi = d.component(i);
+        let lo = min.component(i);
+        let hi = max.component(i);
+        if vi.abs() < 1e-12 {
+            if pi < lo || pi > hi {
+                return false;
+            }
+        } else {
+            let mut t1 = (lo - pi) / vi;
+            let mut t2 = (hi - pi) / vi;
+            if t1 > t2 { core::mem::swap(&mut t1, &mut t2); }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn ray_triangle_local(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<(f32, Vec3)> {
+    // Möller–Trumbore，双面
+    let e1 = b - a;
+    let e2 = c - a;
+    let pv = d.cross(e2);
+    let det = e1.dot(pv);
+    if det.abs() < 1e-10 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tv = o - a;
+    let u = tv.dot(pv) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let qv = tv.cross(e1);
+    let v = d.dot(qv) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(qv) * inv_det;
+    if t < 1e-6 {
+        return None;
+    }
+    let mut n = e1.cross(e2).normalized();
+    if n.dot(d) > 0.0 {
+        n = -n;
+    }
+    Some((t, n))
+}
+
+/// 点查询（全部形状）：返回 (有符号距离, 外法线, 最近表面点)。
+fn query_body(b: &Body, assets: &Assets, point: Vec3) -> (f32, Vec3, Vec3) {
+    shape_sdf_at(&b.shape, b.pos, b.rot, assets, point)
+}
+
+/// 任意形状的世界位姿 SDF 查询（不依赖 Body，供碰撞流形生成等复用）。
+pub(crate) fn shape_sdf_at(shape: &Shape, pos: Vec3, rot: Quat, assets: &Assets, point: Vec3) -> (f32, Vec3, Vec3) {
+    match *shape {
+        Shape::Sphere { radius } => {
+            let r = radius.max(0.0);
+            let d = point - pos;
+            let l = d.len();
+            if l > 1e-12 {
+                let n = d * (1.0 / l);
+                (l - r, n, pos + n * r)
+            } else {
+                (-r, Vec3::new(0.0, 1.0, 0.0), pos + Vec3::new(0.0, r, 0.0))
+            }
+        }
+        Shape::Box { half } => {
+            let h = half.abs();
+            let inv = rot.conjugate();
+            let q = inv.rotate(point - pos);
+            let dist = crate::ccd::box_sdf(q, h);
+            let n_local = crate::ccd::box_outward(q, h);
+            let n = rot.rotate(n_local);
+            (dist, n, point - n * dist)
+        }
+        Shape::Capsule { radius, half_height } => {
+            let r = radius.max(0.0);
+            let axis = rot.to_mat3().col(1);
+            let h = half_height.max(0.0);
+            let a0 = pos - axis * h;
+            let a1 = pos + axis * h;
+            let q = crate::collide::closest_point_on_segment(point, a0, a1);
+            let delta = point - q;
+            let l = delta.len();
+            if l > 1e-12 {
+                let n = delta * (1.0 / l);
+                (l - r, n, q + n * r)
+            } else {
+                let helper = if axis.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+                let n = axis.cross(helper).normalized();
+                (-r, n, q + n * r)
+            }
+        }
+        Shape::Cylinder { radius, half_height } => {
+            let q = rot.conjugate().rotate(point - pos);
+            let dist = cyl_sdf_local(q, radius.max(0.0), half_height.max(0.0));
+            let n = rot.rotate(cyl_outward_local(q, radius.max(0.0), half_height.max(0.0)));
+            (dist, n, point - n * dist)
+        }
+        Shape::ConvexHull { id, half } => match assets.hull(id) {
+            Some(hull) => {
+                let sup_hull = |d: Vec3| -> Vec3 {
+                    let ld = rot.conjugate().rotate(d);
+                    let mut best = hull.points[0];
+                    let mut bd = best.dot(ld);
+                    for p in hull.points.iter().skip(1) {
+                        let dd = p.dot(ld);
+                        if dd > bd { bd = dd; best = *p; }
+                    }
+                    pos + rot.rotate(best)
+                };
+                let g = crate::gjk::gjk(
+                    &|d: Vec3| {
+                        let l = d.len();
+                        if l > 1e-12 { point + d * (1e-6 / l) } else { point }
+                    },
+                    &sup_hull,
+                );
+                if !g.intersect && g.distance > 1e-4 {
+                    let n = (point - g.point_b).normalized();
+                    (g.distance, n, g.point_b)
+                } else {
+                    let mut best = (f32::MAX, Vec3::new(0.0, 1.0, 0.0));
+                    for k in 0..14 {
+                        let d = sample_dir(k);
+                        let sp = sup_hull(d);
+                        let depth = (sp - point).dot(d);
+                        if depth < best.0 {
+                            best = (depth, d);
+                        }
+                    }
+                    let _ = half;
+                    (-best.0.max(0.0), best.1, point + best.1 * best.0.max(0.0))
+                }
+            }
+            None => (f32::MAX, Vec3::new(0.0, 1.0, 0.0), point),
+        },
+        Shape::TriangleMesh { id, .. } => match assets.mesh(id) {
+            Some(mesh) => point_mesh_query(mesh, pos, rot, point),
+            None => (f32::MAX, Vec3::new(0.0, 1.0, 0.0), point),
+        },
+        Shape::Compound { id, .. } => match assets.compound(id) {
+            Some(parts) => {
+                let mut best = (f32::MAX, Vec3::new(0.0, 1.0, 0.0), point);
+                for part in parts {
+                    let wp = pos + rot.rotate(part.pos);
+                    let wr = (rot.mul(part.rot)).normalize();
+                    let (dd, nn, ss) = shape_sdf_at(&part.shape, wp, wr, assets, point);
+                    if dd < best.0 {
+                        best = (dd, nn, ss);
+                    }
+                }
+                best
+            }
+            None => (f32::MAX, Vec3::new(0.0, 1.0, 0.0), point),
+        },
+    }
+}
+
+fn sample_dir(k: usize) -> Vec3 {
+    const DIRS: [Vec3; 14] = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(-1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.577, 0.577, 0.577),
+        Vec3::new(0.577, 0.577, -0.577),
+        Vec3::new(0.577, -0.577, 0.577),
+        Vec3::new(0.577, -0.577, -0.577),
+        Vec3::new(-0.577, 0.577, 0.577),
+        Vec3::new(-0.577, 0.577, -0.577),
+        Vec3::new(-0.577, -0.577, 0.577),
+        Vec3::new(-0.577, -0.577, -0.577),
+    ];
+    DIRS[k % 14]
+}
+
+/// 点对三角网格最近点查询（BVH + 逐叶三角形最近点）。
+fn point_mesh_query(mesh: &crate::assets::MeshAsset, pos: Vec3, rot: Quat, point: Vec3) -> (f32, Vec3, Vec3) {
+    let inv = rot.conjugate();
+    let p = inv.rotate(point - pos);
+    let mut best_d2 = f32::MAX;
+    let mut best_q = Vec3::ZERO;
+    let mut best_tri = 0usize;
+    let mut stack: Vec<u32> = Vec::with_capacity(64);
+    stack.push(0);
+    while let Some(ni) = stack.pop() {
+        let node = mesh.nodes[ni as usize];
+        // 点到节点 AABB 距离下界剪枝
+        let dx = (node.min.x - p.x).max(0.0).max(p.x - node.max.x);
+        let dy = (node.min.y - p.y).max(0.0).max(p.y - node.max.y);
+        let dz = (node.min.z - p.z).max(0.0).max(p.z - node.max.z);
+        if dx * dx + dy * dy + dz * dz >= best_d2 {
+            continue;
+        }
+        if node.count > 0 {
+            for k in node.start..(node.start + node.count) {
+                let t = mesh.tris[k as usize];
+                let (q, _bary) = closest_on_triangle_full(p, t[0], t[1], t[2]);
+                let d2 = (q - p).len_sq();
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_q = q;
+                    best_tri = k as usize;
+                }
+            }
+        } else {
+            stack.push(node.left);
+            stack.push(node.right);
+        }
+    }
+    let tri = mesh.tris[best_tri];
+    let mut n_local = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized();
+    let to_p = p - best_q;
+    let dot = to_p.dot(n_local);
+    if dot < 0.0 {
+        n_local = -n_local;
+    }
+    let dist_signed = if dot >= 0.0 { best_d2.sqrt() } else { -best_d2.sqrt() };
+    let n = rot.rotate(n_local);
+    let surface = pos + rot.rotate(best_q);
+    (dist_signed, n, surface)
+}
+
+/// 点到三角形最近点（含内部/边/顶点全部情形：ClosestPtPointTriangle 完整版）。
+pub(crate) fn closest_on_triangle_full(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, [0.0, 1.0, 0.0]);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return (a + ab * v, [1.0 - v, v, 0.0]);
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, [0.0, 0.0, 1.0]);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return (a + ac * w, [1.0 - w, 0.0, w]);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (b + (c - b) * w, [0.0, 1.0 - w, w]);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    (a + ab * v + ac * w, [1.0 - v - w, v, w])
+}
+
 pub(crate) fn submerged_volume(b: &Body, level: f32) -> f32 {
     match b.shape {
         Shape::Sphere { radius } => {
@@ -2225,6 +3480,19 @@ pub(crate) fn submerged_volume(b: &Body, level: f32) -> f32 {
         Shape::Capsule { radius, half_height } => {
             let axis = b.rot.to_mat3().col(1);
             let ext_y = axis.y.abs() * half_height.max(0.0) + radius.max(0.0);
+            let height = (2.0 * ext_y).max(1e-6);
+            let frac = ((level - (b.pos.y - ext_y)) / height).clamp(0.0, 1.0);
+            b.shape.volume() * frac
+        }
+        other => {
+            // 圆柱 / 凸包 / 网格 / 复合：按局部包围半界做截面近似
+            let half = match other {
+                Shape::Cylinder { radius, half_height } => Vec3::new(radius.abs(), half_height.abs(), radius.abs()),
+                Shape::ConvexHull { half, .. } | Shape::TriangleMesh { half, .. } | Shape::Compound { half, .. } => half.abs(),
+                _ => Vec3::splat(0.5),
+            };
+            let r = b.rot.to_mat3().abs();
+            let ext_y = r.m[1][0] * half.x + r.m[1][1] * half.y + r.m[1][2] * half.z;
             let height = (2.0 * ext_y).max(1e-6);
             let frac = ((level - (b.pos.y - ext_y)) / height).clamp(0.0, 1.0);
             b.shape.volume() * frac

@@ -3,7 +3,7 @@
 //! 用于网络回滚、回放与存档。
 
 use crate::body::{Body, BodyKind};
-use crate::joint::{DistanceJoint, RigidJoint, RigidKind};
+use crate::joint::{DistanceJoint, HingeJoint, RigidJoint, RigidKind, SliderJoint};
 use crate::math::{Quat, Vec3};
 use crate::material::MaterialPreset;
 use crate::shape::Shape;
@@ -11,7 +11,7 @@ use crate::spring::SpringJoint;
 use crate::world::World;
 
 const MAGIC: u32 = 0x5249_4D45; // "RIME"
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 4;
 
 struct Writer {
     buf: Vec<u8>,
@@ -118,7 +118,172 @@ fn shape_tag(shape: &Shape) -> u32 {
         Shape::Sphere { .. } => 0,
         Shape::Box { .. } => 1,
         Shape::Capsule { .. } => 2,
+        Shape::Cylinder { .. } => 3,
+        Shape::ConvexHull { .. } => 4,
+        Shape::TriangleMesh { .. } => 5,
+        Shape::Compound { .. } => 6,
     }
+}
+
+fn write_shape(w: &mut Writer, s: &Shape) {
+    w.u32(shape_tag(s));
+    match *s {
+        Shape::Sphere { radius } => w.f32(radius),
+        Shape::Box { half } => w.vec3(half),
+        Shape::Capsule { radius, half_height } => {
+            w.f32(radius);
+            w.f32(half_height);
+        }
+        Shape::Cylinder { radius, half_height } => {
+            w.f32(radius);
+            w.f32(half_height);
+        }
+        Shape::ConvexHull { id, half } => {
+            w.u32(id);
+            w.vec3(half);
+        }
+        Shape::TriangleMesh { id, half } => {
+            w.u32(id);
+            w.vec3(half);
+        }
+        Shape::Compound { id, half } => {
+            w.u32(id);
+            w.vec3(half);
+        }
+    }
+}
+
+fn read_shape(r: &mut Reader) -> Option<Shape> {
+    let tag = r.u32()?;
+    match tag {
+        0 => Some(Shape::Sphere { radius: r.f32()? }),
+        1 => Some(Shape::Box { half: r.vec3()? }),
+        2 => Some(Shape::Capsule { radius: r.f32()?, half_height: r.f32()? }),
+        3 => Some(Shape::Cylinder { radius: r.f32()?, half_height: r.f32()? }),
+        4 => Some(Shape::ConvexHull { id: r.u32()?, half: r.vec3()? }),
+        5 => Some(Shape::TriangleMesh { id: r.u32()?, half: r.vec3()? }),
+        6 => Some(Shape::Compound { id: r.u32()?, half: r.vec3()? }),
+        _ => None,
+    }
+}
+
+/// 形状资产：凸包点集、三角网格（三角形 + BVH 节点原样保存）、复合部件表。
+/// 恢复后资产与源世界完全一致，支撑函数 / 窄相 / 射线查询可逐位复现。
+fn write_assets(w: &mut Writer, assets: &crate::assets::Assets) {
+    w.u32(assets.hulls.len() as u32);
+    for h in &assets.hulls {
+        w.u32(h.points.len() as u32);
+        for p in &h.points {
+            w.vec3(*p);
+        }
+        w.vec3(h.half);
+        w.vec3(h.center);
+    }
+    w.u32(assets.meshes.len() as u32);
+    for m in &assets.meshes {
+        w.vec3(m.half);
+        w.u32(m.tris.len() as u32);
+        for t in &m.tris {
+            w.vec3(t[0]);
+            w.vec3(t[1]);
+            w.vec3(t[2]);
+        }
+        w.u32(m.nodes.len() as u32);
+        for nd in &m.nodes {
+            w.vec3(nd.min);
+            w.vec3(nd.max);
+            w.u32(nd.start);
+            w.u32(nd.count);
+            w.u32(nd.left);
+            w.u32(nd.right);
+        }
+    }
+    w.u32(assets.compounds.len() as u32);
+    for comp in &assets.compounds {
+        w.u32(comp.len() as u32);
+        for part in comp {
+            write_shape(w, &part.shape);
+            w.vec3(part.pos);
+            w.quat(part.rot);
+        }
+    }
+}
+
+fn read_assets(r: &mut Reader) -> Option<crate::assets::Assets> {
+    use crate::assets::{Assets, BvhNode, CompoundPart, HullAsset, MeshAsset};
+    let mut assets = Assets::default();
+    let hn = r.u32()? as usize;
+    if hn > 65536 {
+        return None;
+    }
+    for _ in 0..hn {
+        let pn = r.u32()? as usize;
+        if pn == 0 || pn > 4096 {
+            return None;
+        }
+        let mut points = Vec::with_capacity(pn);
+        for _ in 0..pn {
+            points.push(r.vec3()?);
+        }
+        let half = r.vec3()?;
+        let center = r.vec3()?;
+        assets.hulls.push(HullAsset { points, half, center });
+    }
+    let mn = r.u32()? as usize;
+    if mn > 65536 {
+        return None;
+    }
+    for _ in 0..mn {
+        let half = r.vec3()?;
+        let tn = r.u32()? as usize;
+        if tn == 0 || tn > 262144 {
+            return None;
+        }
+        let mut tris = Vec::with_capacity(tn);
+        for _ in 0..tn {
+            let a = r.vec3()?;
+            let b = r.vec3()?;
+            let c = r.vec3()?;
+            tris.push([a, b, c]);
+        }
+        let nn = r.u32()? as usize;
+        if nn == 0 || nn > tn * 2 + 2 {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(nn);
+        for _ in 0..nn {
+            let min = r.vec3()?;
+            let max = r.vec3()?;
+            let start = r.u32()?;
+            let count = r.u32()?;
+            let left = r.u32()?;
+            let right = r.u32()?;
+            if start as usize > tn || count as usize > tn || left as usize > nn || right as usize > nn {
+                return None;
+            }
+            nodes.push(BvhNode { min, max, start, count, left, right });
+        }
+        assets.meshes.push(MeshAsset { tris, nodes, half });
+    }
+    let cn = r.u32()? as usize;
+    if cn > 65536 {
+        return None;
+    }
+    for _ in 0..cn {
+        let pn = r.u32()? as usize;
+        if pn == 0 || pn > 64 {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(pn);
+        for _ in 0..pn {
+            let shape = read_shape(r)?;
+            let pos = r.vec3()?;
+            let rot = r.quat()?;
+            parts.push(CompoundPart { shape, pos, rot });
+        }
+        assets.compounds.push(parts);
+    }
+    Some(assets)
 }
 
 fn write_body(w: &mut Writer, b: &Body) {
@@ -133,6 +298,14 @@ fn write_body(w: &mut Writer, b: &Body) {
         Shape::Capsule { radius, half_height } => {
             w.f32(radius);
             w.f32(half_height);
+        }
+        Shape::Cylinder { radius, half_height } => {
+            w.f32(radius);
+            w.f32(half_height);
+        }
+        Shape::ConvexHull { id, half } | Shape::TriangleMesh { id, half } | Shape::Compound { id, half } => {
+            w.u32(id);
+            w.vec3(half);
         }
     }
     w.vec3(b.pos);
@@ -183,6 +356,23 @@ fn read_body(r: &mut Reader) -> Option<Body> {
             let radius = r.f32()?;
             let half_height = r.f32()?;
             Shape::Capsule { radius, half_height }
+        }
+        3 => {
+            let radius = r.f32()?;
+            let half_height = r.f32()?;
+            Shape::Cylinder { radius, half_height }
+        }
+        4 => {
+            let id = r.u32()?;
+            Shape::ConvexHull { id, half: r.vec3()? }
+        }
+        5 => {
+            let id = r.u32()?;
+            Shape::TriangleMesh { id, half: r.vec3()? }
+        }
+        6 => {
+            let id = r.u32()?;
+            Shape::Compound { id, half: r.vec3()? }
         }
         _ => return None,
     };
@@ -306,12 +496,59 @@ fn write_spring(w: &mut Writer, j: &SpringJoint) {
     w.bool(j.alive);
 }
 
+fn write_hinge(w: &mut Writer, j: &HingeJoint) {
+    w.u32(j.handle);
+    w.u32(j.gen);
+    w.u32(j.body_a);
+    w.u32(j.body_b);
+    w.vec3(j.local_a);
+    w.vec3(j.local_b);
+    w.vec3(j.axis_a);
+    w.quat(j.ref_rel);
+    w.bool(j.limit_enabled);
+    w.f32(j.min_angle);
+    w.f32(j.max_angle);
+    w.bool(j.motor_enabled);
+    w.f32(j.motor_speed);
+    w.f32(j.motor_max_torque);
+    for k in 0..3 { w.f32(j.impulse_lin[k]); }
+    for k in 0..2 { w.f32(j.impulse_ang[k]); }
+    w.f32(j.limit_impulse);
+    w.f32(j.motor_impulse);
+    w.bool(j.alive);
+}
+
+fn write_slider(w: &mut Writer, j: &SliderJoint) {
+    w.u32(j.handle);
+    w.u32(j.gen);
+    w.u32(j.body_a);
+    w.u32(j.body_b);
+    w.vec3(j.local_a);
+    w.vec3(j.local_b);
+    w.vec3(j.axis_a);
+    w.quat(j.ref_rel);
+    w.bool(j.limit_enabled);
+    w.f32(j.min_pos);
+    w.f32(j.max_pos);
+    w.bool(j.motor_enabled);
+    w.f32(j.motor_speed);
+    w.f32(j.motor_max_force);
+    w.f32(j.impulse_u);
+    w.f32(j.impulse_v);
+    for k in 0..3 { w.f32(j.impulse_ang[k]); }
+    w.f32(j.limit_impulse);
+    w.f32(j.motor_impulse);
+    w.bool(j.alive);
+}
+
 impl World {
     /// 把世界完整状态（刚体 / 关节 / 弹簧 / 参数）编码为字节流。
     pub fn snapshot(&self) -> Vec<u8> {
         let mut w = Writer::new();
         w.u32(MAGIC);
         w.u32(FORMAT);
+        // 形状资产（1.0.0，格式 v4）
+        write_assets(&mut w, &self.assets);
         // 世界参数
         w.vec3(self.gravity);
         w.u32(self.velocity_iterations);
@@ -371,6 +608,17 @@ impl World {
             write_spring(&mut w, j);
         }
         w.handles(&self.spring_free);
+        // 铰链 / 滑动关节（1.0.0）
+        w.u32(self.hinge_joints.len() as u32);
+        for j in &self.hinge_joints {
+            write_hinge(&mut w, j);
+        }
+        w.handles(&self.hinge_free);
+        w.u32(self.slider_joints.len() as u32);
+        for j in &self.slider_joints {
+            write_slider(&mut w, j);
+        }
+        w.handles(&self.slider_free);
         // 热启动接触缓存与事件对状态：保证 restore 后与源世界逐位一致地继续模拟。
         w.u32(self.cache.len() as u32);
         for c in &self.cache {
@@ -419,6 +667,10 @@ impl World {
         if format != FORMAT {
             return false;
         }
+        let assets = match read_assets(&mut r) {
+            Some(v) => v,
+            None => return false,
+        };
         let gravity = match r.vec3() {
             Some(v) => v,
             None => return false,
@@ -786,6 +1038,114 @@ impl World {
             Some(v) => v,
             None => return false,
         };
+        macro_rules! rd_f32 {
+            () => {
+                match r.f32() {
+                    Some(v) => v,
+                    None => return false,
+                }
+            };
+        }
+        macro_rules! rd_bool {
+            () => {
+                match r.bool() {
+                    Some(v) => v,
+                    None => return false,
+                }
+            };
+        }
+        macro_rules! rd_u32 {
+            () => {
+                match r.u32() {
+                    Some(v) => v,
+                    None => return false,
+                }
+            };
+        }
+        macro_rules! rd_vec3 {
+            () => {
+                match r.vec3() {
+                    Some(v) => v,
+                    None => return false,
+                }
+            };
+        }
+        macro_rules! rd_quat {
+            () => {
+                match r.quat() {
+                    Some(v) => v,
+                    None => return false,
+                }
+            };
+        }
+        let hinge_count = rd_u32!() as usize;
+        let mut hinge_joints = Vec::with_capacity(hinge_count);
+        for _ in 0..hinge_count {
+            let handle = rd_u32!();
+            let gen = rd_u32!();
+            let body_a = rd_u32!();
+            let body_b = rd_u32!();
+            let local_a = rd_vec3!();
+            let local_b = rd_vec3!();
+            let axis_a = rd_vec3!();
+            let ref_rel = rd_quat!();
+            let limit_enabled = rd_bool!();
+            let min_angle = rd_f32!();
+            let max_angle = rd_f32!();
+            let motor_enabled = rd_bool!();
+            let motor_speed = rd_f32!();
+            let motor_max_torque = rd_f32!();
+            let mut impulse_lin = [0.0f32; 3];
+            for k in 0..3 { impulse_lin[k] = rd_f32!(); }
+            let mut impulse_ang = [0.0f32; 2];
+            for k in 0..2 { impulse_ang[k] = rd_f32!(); }
+            let limit_impulse = rd_f32!();
+            let motor_impulse = rd_f32!();
+            let alive = rd_bool!();
+            hinge_joints.push(HingeJoint {
+                handle, gen, body_a, body_b, local_a, local_b, axis_a, ref_rel,
+                limit_enabled, min_angle, max_angle, motor_enabled, motor_speed, motor_max_torque,
+                impulse_lin, impulse_ang, limit_impulse, motor_impulse, alive,
+            });
+        }
+        let hinge_free = match r.handles() {
+            Some(v) => v,
+            None => return false,
+        };
+        let slider_count = rd_u32!() as usize;
+        let mut slider_joints = Vec::with_capacity(slider_count);
+        for _ in 0..slider_count {
+            let handle = rd_u32!();
+            let gen = rd_u32!();
+            let body_a = rd_u32!();
+            let body_b = rd_u32!();
+            let local_a = rd_vec3!();
+            let local_b = rd_vec3!();
+            let axis_a = rd_vec3!();
+            let ref_rel = rd_quat!();
+            let limit_enabled = rd_bool!();
+            let min_pos = rd_f32!();
+            let max_pos = rd_f32!();
+            let motor_enabled = rd_bool!();
+            let motor_speed = rd_f32!();
+            let motor_max_force = rd_f32!();
+            let impulse_u = rd_f32!();
+            let impulse_v = rd_f32!();
+            let mut impulse_ang = [0.0f32; 3];
+            for k in 0..3 { impulse_ang[k] = rd_f32!(); }
+            let limit_impulse = rd_f32!();
+            let motor_impulse = rd_f32!();
+            let alive = rd_bool!();
+            slider_joints.push(SliderJoint {
+                handle, gen, body_a, body_b, local_a, local_b, axis_a, ref_rel,
+                limit_enabled, min_pos, max_pos, motor_enabled, motor_speed, motor_max_force,
+                impulse_u, impulse_v, impulse_ang, limit_impulse, motor_impulse, alive,
+            });
+        }
+        let slider_free = match r.handles() {
+            Some(v) => v,
+            None => return false,
+        };
         let cache_count = match r.u32() {
             Some(v) => v as usize,
             None => return false,
@@ -882,6 +1242,7 @@ impl World {
         self.ambient_temperature = ambient_temperature;
         self.radiation_enabled = radiation_enabled;
         self.field_cutoff = field_cutoff;
+        self.assets = assets;
         self.bodies = bodies;
         self.free = free;
         self.joints = joints;
@@ -890,6 +1251,10 @@ impl World {
         self.rigid_free = rigid_free;
         self.springs = springs;
         self.spring_free = spring_free;
+        self.hinge_joints = hinge_joints;
+        self.hinge_free = hinge_free;
+        self.slider_joints = slider_joints;
+        self.slider_free = slider_free;
         // 派生状态重建
         self.contacts.clear();
         self.events.clear();
@@ -899,6 +1264,8 @@ impl World {
         self.cache.clear();
         self.joint_data.clear();
         self.rigid_data.clear();
+        self.hinge_data.clear();
+        self.slider_data.clear();
         self.cache = cache;
         self.prev_pairs = prev_pairs;
         self.cur_pairs = cur_pairs;

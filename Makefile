@@ -25,7 +25,7 @@ core:
 	mkdir -p build/lib build/bin
 	cp target/release/librime.$(SHLIB_EXT) build/lib/
 
-test: test-rust c cpp python java
+test: test-rust c cpp python java lua
 	./build/bin/bounce
 	./build/bin/capsule_demo
 	./build/bin/demo_cpp
@@ -58,6 +58,8 @@ lua: core
 	cp build/lib/librime.$(SHLIB_EXT) build/lua/
 	$(CC) -O2 -fPIC -shared -I$(LUA_INC) -Iinclude bindings/lua/rime_lua.c -Lbuild/lua -lrime -Wl,-rpath,'$(RPATH_ORIGIN)' -o build/lua/rime.so
 	LUA_CPATH="build/lua/?.so" $(LUA_BIN) bindings/lua/example_bounce.lua
+	LUA_CPATH="build/lua/?.so" $(LUA_BIN) bindings/lua/example_v9.lua
+	LUA_CPATH="build/lua/?.so" $(LUA_BIN) bindings/lua/example_v10.lua
 
 android:
 	@test -n "$(NDK)" || (echo "ANDROID_NDK_HOME is not set" && exit 1)

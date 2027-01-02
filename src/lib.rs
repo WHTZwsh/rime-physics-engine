@@ -1,7 +1,9 @@
+pub mod assets;
 pub mod body;
 pub mod ccd;
 pub mod collide;
 pub mod ffi;
+pub mod gjk;
 pub mod joint;
 pub mod math;
 pub mod material;
@@ -12,6 +14,7 @@ pub mod spring;
 pub mod thermal;
 pub mod world;
 
+pub use assets::{Assets, CompoundPart, HullAsset, MeshAsset};
 pub use body::{Body, BodyKind};
 pub use joint::{DistanceJoint, JointInfo, RigidJoint, RigidJointInfo, RigidKind};
 pub use math::{Mat3, Quat, Vec3};

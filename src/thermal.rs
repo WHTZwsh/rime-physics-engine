@@ -27,6 +27,15 @@ pub fn surface_area(shape: Shape) -> f32 {
             let h = half_height.abs();
             2.0 * std::f32::consts::PI * r * (2.0 * h) + 4.0 * std::f32::consts::PI * r * r
         }
+        // 圆柱：两底 + 侧面（h 为全高）。
+        Shape::Cylinder { radius, half_height } => {
+            let r = radius.abs();
+            2.0 * std::f32::consts::PI * r * r + 2.0 * std::f32::consts::PI * r * (2.0 * half_height.abs())
+        }
+        Shape::ConvexHull { half, .. } | Shape::TriangleMesh { half, .. } | Shape::Compound { half, .. } => {
+            let h = half.abs();
+            8.0 * (h.x * h.y + h.y * h.z + h.z * h.x)
+        }
     }
 }
 
