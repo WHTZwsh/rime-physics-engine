@@ -2,10 +2,10 @@
 
 **Rime** 是一个从零实现的跨平台 3D 刚体物理引擎。核心用 Rust 编写、无任何第三方依赖，对外暴露稳定的 C ABI，并提供 C、C++、Python、Java（JNI，含 Android）与 Lua 绑定。全部计算使用国际单位制（米 / 千克 / 秒 / 牛顿），以真实刚体动力学与库仑接触力学为基础，单线程确定性运行。
 
-- 版本：`1.1.0`
+- 版本：`1.2.0`
 - 许可证：MIT
 - 核心动态库体积：约 **800 KB**（Linux x86_64，`-O3 + LTO + strip`）
-- Rust 核心 0 个第三方 crate，增量 `cargo build --release` 约 1 秒（全量约 5 秒）；128 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化 / 凸体形状族 / 关节 / 确定性并行 / 全形状族 CCD 测试全部通过
+- Rust 核心 0 个第三方 crate，增量 `cargo build --release` 约 1 秒（全量约 5 秒）；130 项物理回归 / 新算法 / 物理定律 / 查询与过滤 / 真实世界物理 / 动作优化 / 凸体形状族 / 关节 / 确定性并行 / 全形状族 CCD 测试全部通过
 - 多语言绑定全量同步：Rust API、C ABI（177 个导出函数）、C++ RAII、Python `ctypes`、Java/JNI（含 Android）、Lua 5.4
 
 ---
@@ -77,7 +77,9 @@ rime-physics-engine/
 ├── tests/
 │   ├── physics.rs, algorithms.rs, laws.rs, features.rs, realism.rs, optimization.rs
 │   ├── capsule.rs, joints_v9.rs, queries_v9.rs, snapshot_v9.rs, stress_v9.rs（0.9.0）
-│   └── gjk_v10.rs, shapes_v10.rs, joints_v10.rs, parallel_v10.rs, snapshot_v10.rs（1.0.0）
+│   ├── gjk_v10.rs, shapes_v10.rs, joints_v10.rs, parallel_v10.rs, snapshot_v10.rs（1.0.0）
+│   ├── compound_mesh_v101.rs（1.0.1）, ccd_assets_v110.rs（1.1.0）
+│   └── parallel_v12.rs（1.2.0）
 └── Makefile
 ```
 
@@ -217,8 +219,8 @@ rime-physics-engine/
 - **铰链与滑动关节**：`add_hinge_joint(a, b, local_a, local_b, axis_a)` + `configure_hinge(handle, limit_enabled, min_angle, max_angle, motor_enabled, motor_speed, motor_max_torque)`；`add_slider_joint(...)` + `configure_slider(handle, limit_enabled, min_pos, max_pos, motor_enabled, motor_speed, motor_max_force)`。角度 / 行程限位均以**创建姿态为基准**（`ref_rel` 记录初始相对姿态，与主流引擎一致）；限位单边钳制 + Baumgarte；马达每迭代直接施加限幅冲量并唤醒驱动体；滑动关节同时完全锁定相对旋转。两者均支持 `remove_*` 与计数，移除刚体自动失效相关关节。
 - **原点重定位与调试**：`rebase(origin)` 从全部刚体位置与 AABB 减去 `origin`（返回旧原点），用于大世界坐标保持 f32 精度；`debug_lines(&mut out)` 输出扁平线段（每 6 个 f32 一条：刚体 AABB 12 边、球 / 胶囊轴线、接触法线短线）。
 - **快照 v4**：在 0.9 的刚体 / 关节 / 弹簧 / 参数 / 热启动缓存 / SAP 顺序之外，编码 `Assets`（凸包点集与包围、网格三角形与 BVH 节点、复合部件表）以及铰链 / 滑动关节状态；`restore` 后含新形状的场景与源世界逐位一致地继续模拟。
-- **确定性并行**：`set_parallel(enabled, threads)`；接触流形数 ≥ 512 时按接触岛屿（并查集连通分量，两遍归并）分发速度 / 位置求解，标准线程 + 原子游标动态领任务，互斥写入各自的刚体与流形槽位；与激活关节相连的接触保持串行并按原顺序求解关节。每个流形的运算序列与串行完全相同，结果逐位一致。
-- **已知边界**：网格仅支持单面静态 / 运动学碰撞，不参与 CCD；凸包 / 复合 / 网格作为 CCD 目标同样不支持（源体仍仅球）；凸包点集上限 4 096 点、网格上限 262 144 三角形、复合上限 64 部件；资产表只增不删。
+- **确定性并行**：`set_parallel(enabled, threads)`；接触流形数 ≥ 512 且分解出 **≥ 2 个接触岛**时按接触岛屿（并查集连通分量，两遍归并）分发速度 / 位置求解，标准线程 + 原子游标动态领任务，互斥写入各自的刚体与流形槽位；与激活关节相连的接触保持串行并按原顺序求解关节。每个流形的运算序列与串行完全相同，结果逐位一致（1.2.0 实测与说明见第 4 节）。1.2.0 起：只有 1 个连通岛（含全串行）时直接回退串行路径，不再为 1 个岛空建线程；新增诊断字段 `parallel_solves`（累计进入并行次数）、`parallel_last_threads`、`parallel_last_islands`，`tests/parallel_v12.rs` 自此真实覆盖并行分支（8 岛 / 1,008 体 / 1,000 接触），并补单岛回退测试与手动加速基准。
+- **已知边界**：网格仅支持单面静态 / 运动学碰撞；CCD 扫掠源仍仅球（球 / 盒 / 胶囊 / 圆柱的离散检测外，球对凸包 / 复合 / 网格目标 1.1.0 起支持）；凸包点集按凸包语义解释——不校验凸性，非凸点集等效于其凸包、内部点自动忽略；凸包点集上限 4 096 点、网格上限 262 144 三角形、复合上限 64 部件；资产表只增不删。
 
 ## 4. 性能与内存（实测）
 
@@ -232,9 +234,18 @@ rime-physics-engine/
 
 内存为 `rime_world_memory_usage()` 返回值：世界本身约 3.3 KB（含 2 个刚体时），随实体增长约 **0.9 KB / 刚体**（容量按倍增策略增长，`world` / `bodies` / `joints` / `pairs` / `manifolds` / `events` 缓冲全算在内）。CCD / 滚动阻力 / 静摩擦 / 关节 / 并行求解默认关闭，未启用时仅在原循环上增加一次布尔判断。表中为默认串行路径（与 0.9.0 / 1.0.1 同场景一致：800 体 1.854 → 1.867 → 1.859 ms 属运行时波动）。
 
-**确定性并行**：`World::set_parallel(true, threads)`（或 `rime_world_set_parallel`）在接触流形数 ≥ 512 时按接触岛屿（并查集连通分量）把速度 / 位置求解分发到标准线程，任务按原子游标动态领取；与激活关节相连的接触流形保持串行并沿用「先接触后关节」顺序。并行与串行的每个流形运算序列完全相同，`tests/parallel_v10.rs` 验证两者状态逐位一致（含关节场景）。宽相、积分、事件与调试输出仍为单线程。
+**确定性并行**：`World::set_parallel(true, threads)`（或 `rime_world_set_parallel`）在接触流形数 ≥ 512 且接触岛数 ≥ 2 时按接触岛屿（并查集连通分量）把速度 / 位置求解分发到标准线程，任务按原子游标动态领取；与激活关节相连的接触流形保持串行并沿用「先接触后关节」顺序。并行与串行的每个流形运算序列完全相同，结果逐位一致。单个接触岛（例如一整块底板上连成一片的密集堆叠）无法跨岛划分，1.2.0 起直接回退串行、不再空建线程；宽相、窄相、积分、事件与调试输出仍为单线程。
 
-回归测试（`cargo test --release`，**128 项**，约 0.6 s）：
+多岛并行实测（与基准同一容器，5 逻辑核，`cargo test --release --test parallel_v12 -- --ignored --nocapture`）：场景为 8 组互不相连的 5 层盒堆（每组独立静态底板，1,008 个动态刚体、1,000 个接触、8 个接触岛），取 40 步平均整步耗时：
+
+| 线程 | 串行 | 并行 | 加速比 |
+| --- | --- | --- | --- |
+| 2 | 8.79 ms | 5.95 ms | 1.48× |
+| 4 | 8.79 ms | 4.26 ms | 2.06× |
+
+表中为整步耗时（含宽相、窄相、积分、事件等仍串行的阶段），重复测量在 1.3–1.5×（2 线程）/ 1.9–2.1×（4 线程）之间波动。1.0.0 的原始声明缺少此类数据，且其测试场景最多 72 个接触、从未越过 512 流形阈值——这一点在 1.2.0 由 `tests/parallel_v12.rs` 断言 `parallel_solves > 0` / `parallel_last_islands ≥ 2` 补齐。
+
+回归测试（`cargo test --release`，**130 项**，约 0.6 s）：
 
 - 自由落体速度 / 位移与解析解误差 < 0.02
 - 恢复系数 0.9 的下落反弹顶点高度与理论值偏差 < 0.2 m
@@ -255,11 +266,12 @@ rime-physics-engine/
 - GJK/EPA 6 项（`tests/gjk_v10.rs`）：球-球 / 盒-盒 / 球-盒距离、EPA 球-球与盒-盒穿透深度、旋转盒深穿透
 - 形状族 10 项（`tests/shapes_v10.rs`，1.0.0）：圆柱落地与侧躺法线、凸包等效盒落地、凸包射线与点查询、三角网格托住球与射线、网格上的胶囊 / 圆柱、复合哑铃落地与碰撞、混合新形状 20 体无 NaN 稳定、重叠查询、非法参数拒绝
 - 铰链 / 滑动关节 6 项（`tests/joints_v10.rs`，1.0.0）：铰链摆动（锚点轨道保持）、限位拦停、马达加速到目标角速度、滑块行程限位与横向锁定、滑块马达速度、参数校验与移除清理
-- 确定性并行 2 项（`tests/parallel_v10.rs`，1.0.0）：大场景并行与串行逐位一致、带关节场景并行与串行逐位一致
+- 低接触并行回退一致性 2 项（`tests/parallel_v10.rs`，1.0.0；1.2.0 补断言）：两场景接触流形均低于 512 阈值，验证与串行逐位一致且 `parallel_solves == 0`
+- 确定性并行（真触发）2 项（`tests/parallel_v12.rs`，1.2.0）：8 岛 / 1,008 体 / 1,000 接触场景进入并行分支（`parallel_solves > 0`、`parallel_last_islands ≥ 2`、`parallel_last_threads == 2`）且与串行逐位一致；单一连通岛（600 体 ≥ 512 流形）自动回退串行、不建线程。另含 ignored 基准 `parallel_speedup_report`
 - 快照 v4（资产）3 项（`tests/snapshot_v10.rs`，1.0.0）：含凸包 / 网格 / 复合 / 铰链 / 滑块场景恢复后继续 120 步逐位一致、恢复后射线与碰撞查询一致、截断 / 损坏快照被拒且不破坏现有世界
 - 复合 vs 三角网格 1 项（`tests/compound_mesh_v101.rs`，1.0.1）：8 球复合成环在静态三角网格上稳定落地（修复 1.0.0 复合形状与网格碰撞路由缺失）
 - 全形状族 CCD 6 项（`tests/ccd_assets_v110.rs`，1.1.0）：高速球对三角网格 / 凸包 / 复合墙离散隧穿而 CCD 拦停反弹、扫掠 TOI 与法线精度、碰撞过滤、90 步确定性回放
-- 多语言示例回归（`make test` + `make lua`）：Rust 128 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=1.1.0`、`abi=10` 且真实物理字段一致，并逐一验证 0.9.0 与 1.0.0 新能力（胶囊体、固定/球窝关节、圆柱 / 凸包 / 网格 / 复合落地、铰链摆动与滑块限位、并行、重定位、调试线框、快照恢复、ABI 版本）
+- 多语言示例回归（`make test` + `make lua`）：Rust 130 项 + C（含 `capsule_demo`）/ C++ / Python / Java(JNI) / Lua 五套示例全部通过，各语言输出中 `version=1.2.0`、`abi=10` 且真实物理字段一致，并逐一验证 0.9.0 与 1.0.0 新能力（胶囊体、固定/球窝关节、圆柱 / 凸包 / 网格 / 复合落地、铰链摆动与滑块限位、并行、重定位、调试线框、快照恢复、ABI 版本）
 
 ---
 
@@ -646,7 +658,7 @@ typedef struct RimeSpringInfo {
 | `rime_world_add_slider_joint(w, a, b, lax, lay, laz, lbx, lby, lbz, ax, ay, az)` | 创建滑动关节（沿轴平移、旋转全锁） |
 | `rime_world_configure_slider(w, handle, limit_enabled, min_pos, max_pos, motor_enabled, motor_speed, motor_max_force)` | 配置行程限位（米）与马达（目标线速度 m/s、最大推力 N）；参数非法返回 0 |
 | `rime_world_remove_slider_joint(w, handle)` / `rime_world_slider_joint_count(w)` | 移除 / 计数 |
-| `rime_world_set_parallel(w, enabled, threads)` | 接触岛屿并行求解开关（`threads=0` 取逻辑核数；场景流形 ≥ 512 才触发；结果与串行逐位一致） |
+| `rime_world_set_parallel(w, enabled, threads)` | 接触岛屿并行求解开关（`threads=0` 取逻辑核数；流形 ≥ 512 且接触岛 ≥ 2 才触发，单岛回退串行；结果与串行逐位一致；并行统计见 `World::parallel_solves` / `parallel_last_islands` / `parallel_last_threads`） |
 | `rime_world_rebase(w, x, y, z)` | 世界原点重定位：全部刚体位置与 AABB 减去 `(x, y, z)` |
 | `rime_world_debug_lines(w, out, cap_floats)` | 写出调试线段（每 6 个 f32 一条），返回写入的 float 数（超容量截断） |
 
@@ -687,7 +699,7 @@ typedef struct RimeSpringInfo {
 
 - **碰撞形状**：支持球、盒、胶囊、圆柱、凸包（点集资产）、三角网格（静态 / 运动学、单面）与复合（≤ 64 部件）。不支持高度场、非凸动态网格（网格不能作为动态刚体）、可变形网格、布料 / 软体 / 流体求解；凸包输入不做凸性校验，非凸点集的碰撞行为等效于其凸包；凸体 vs 网格为解析特征点判据，不适合网格与凸体都极薄且深穿透的非常规情形（穿透深度过滤上限 8 m）。
 - **关节**：支持距离、弹簧、固定、球窝、铰链（限位 / 马达）、滑动（限位 / 马达）。不支持 6DOF、齿轮 / 齿条 / 路径 / 滑轮、关节摩擦与断裂（弹簧除外）、软约束 / 刚性体集合约束；布娃娃与载具悬挂需由上层组合现有约束实现。
-- **求解器**：顺序冲量（GS）迭代，非直接 / LCP / 块求解器；岛屿分解 + 标准线程并行可选（仅接触约束并行，关节 / 宽相 / 积分 / 事件仍串行；流形 < 512 不触发）；无 SIMD 与 SoA 布局（`Vec<Body>` AoS，约 0.9 KB/刚体）；接触缓存为时间相干启发式匹配（无持久接触特征 ID 流形）；接触点上限 4（面积缩减）；堆叠稳定性实测 ≤ 10 层盒子。
+- **求解器**：顺序冲量（GS）迭代，非直接 / LCP / 块求解器；岛屿分解 + 标准线程并行可选——仅接触约束并行，关节 / 宽相 / 窄相 / 积分 / 事件仍串行；流形 < 512 或只有 1 个接触岛时不并行（单岛密集堆叠自动回退串行，无加速）；每子步 `std::thread::scope` 新建线程，未做岛内图着色；无 SIMD 与 SoA 布局（`Vec<Body>` AoS，约 0.9 KB/刚体）；接触缓存为时间相干启发式匹配（无持久接触特征 ID 流形）；接触点上限 4（面积缩减）；堆叠稳定性实测 ≤ 10 层盒子。
 - **GJK / EPA**：EPA 上限 96 次迭代 / 256 面；极深穿透或退化构型回退为单点流形；多点流形由表面特征点采样 + SDF 判据生成，对曲面-曲面（圆柱-圆柱等）接触只保证 1–4 个代表点，精度弱于专用解析算法。
 - **CCD**：扫掠源仅支持球体；目标端覆盖全部形状族（球 / 盒 / 胶囊 / 圆柱 / 凸包 / 静态三角网格 / 复合，1.1.0 起）；网格与凸包目标采用凸距离黄金分割 + 二分求首次 TOI（固定迭代，局部凸函数最小化，极退化构型可能存在 ~1e-4 级误差）；递归深度上限 4；first-TOI 将目标视为静止（与 PhysX 简化策略一致），动态目标高速对向运动时不保证不穿透。
 - **场力**：万有引力 / 库仑力为 O(N²) 双重循环，`field_cutoff` 距离截断缓解大世界开销；Barnes-Hut 多极展开未实现。
@@ -705,6 +717,14 @@ typedef struct RimeSpringInfo {
 ---
 
 ## 9.1 更新记录
+
+### 1.2.0
+
+- **确定性并行补全与回退优化**：`solve_velocity` / `solve_position` 的并行入口改为「流形 ≥ 512 且分解出 ≥ 2 个接触岛」，只有 1 个连通岛时直接回退串行（1.0.0–1.1.0 会为 1 个岛启动单线程 scope，比串行更慢）；新增 `World` 诊断字段 `parallel_solves` / `parallel_last_threads` / `parallel_last_islands`。
+- **测试真实覆盖并行**：新增 `tests/parallel_v12.rs`（8 岛 / 1,008 体 / 1,000 接触场景断言并行分支确实触发且与串行逐位一致；600 体单岛场景断言自动回退；`#[ignore]` 基准打印 2 / 4 线程加速比）。实测 8 岛场景整步 4 线程 **2.06×**、2 线程 **1.48×**；修正 `tests/parallel_v10.rs` 两处「已触发并行」的不实注释并补 `parallel_solves == 0` 断言。Rust 测试总数 **128 → 130**。
+- **CI 真实执行 ASan**：`asan` job 去掉 `|| true` 掩盖，改为 `rustup` 安装 nightly + `rust-src` 后 `RUSTFLAGS=-Zsanitizer=address cargo +nightly test --release -Zbuild-std --target x86_64-unknown-linux-gnu` 跑全量测试（130 项本地全通过），C 侧 ASan 冒烟保留。
+- **版本字符串**：`rime_version()` 改由 `env!("CARGO_PKG_VERSION")` 编译期生成，避免手改硬编码；`include/rime.h` 宏同步 `1.2.0`；C ABI 不变（177 个导出函数，`rime_abi_version() = 10`）。
+- **未采纳**：场力 `field_cutoff` 的均匀网格加速原型在本机实测（2,400–20,000 体）无稳定收益（截断后的全对循环已可由编译器向量化，网格哈希开销持平），不并入核心；场力仍为 O(N²) + 截断，见第 8 节。
 
 ### 1.1.0
 

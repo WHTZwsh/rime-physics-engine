@@ -58,12 +58,14 @@ fn parallel_solve_is_bitwise_identical_to_serial() {
     for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
         assert_eq!(x, y, "parallel diverged at index {} (body {})", i, i / 13);
     }
-    // 并行路径确实被触发（接触流形数量超过阈值 64 时；低接触下至少验证过调用安全）
+    // 该场景实测接触流形 < 512，低于并行阈值：这里只验证低接触下与串行逐位一致，
+    // 真正的并行分支覆盖与加速测试见 tests/parallel_v12.rs。
     let mut s2 = build_pile(false);
     s2.parallel_enabled = true;
     s2.parallel_threads = 4;
     s2.step(1.0 / 60.0);
     assert!(s2.bodies.iter().all(|b| b.pos.y.is_finite()));
+    assert_eq!(s2.parallel_solves, 0, "scene stays below the 512 manifold threshold");
 }
 
 #[test]
@@ -93,4 +95,6 @@ fn parallel_with_joints_is_bitwise_identical() {
         p.step(1.0 / 60.0);
     }
     assert_eq!(snapshot_bits(&s), snapshot_bits(&p), "parallel must match serial bitwise with joints");
+    // 关节场景接触少，同样未达并行阈值（并行 + 关节分支由 parallel_v12 的多岛场景覆盖）。
+    assert_eq!(p.parallel_solves, 0);
 }

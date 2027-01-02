@@ -102,6 +102,12 @@ pub struct World {
     pub parallel_enabled: bool,
     /// 并行线程数（0 = 自动取 CPU 核数）。
     pub parallel_threads: u32,
+    /// 累计实际进入并行求解的次数（岛数 ≥ 2 才计入；诊断与测试用）。
+    pub parallel_solves: u64,
+    /// 最近一次并行求解使用的线程数（0 表示尚未并行过）。
+    pub parallel_last_threads: u32,
+    /// 最近一次并行求解分解出的岛屿数（0 表示尚未并行过）。
+    pub parallel_last_islands: u32,
     pub(crate) pairs:  Vec<(u32, u32)>,
     pub(crate) manifolds:  Vec<Manifold>,
     pub(crate) contacts:  Vec<ContactInfo>,
@@ -170,6 +176,9 @@ impl World {
             sap_dirty: true,
             parallel_enabled: false,
             parallel_threads: 0,
+            parallel_solves: 0,
+            parallel_last_threads: 0,
+            parallel_last_islands: 0,
             field_cutoff: 0.0,
             last_step_dt_clamped: false,
             last_step_dt: 0.0,
@@ -2017,8 +2026,7 @@ impl World {
     }
 
     fn solve_velocity(&mut self) {
-        if self.parallel_enabled && self.manifolds.len() >= 512 {
-            self.solve_velocity_parallel();
+        if self.parallel_enabled && self.manifolds.len() >= 512 && self.solve_velocity_parallel() {
             return;
         }
         let mcount = self.manifolds.len();
@@ -2037,7 +2045,8 @@ impl World {
 
     /// 岛屿并行速度求解：接触连通分量互不共享刚体 → 数据竞争自由；
     /// 每个流形的运算序列与串行完全一致 → 结果与串行**逐位相同**（确定性并行）。
-    fn solve_velocity_parallel(&mut self) {
+    /// 返回是否真正并行：仅 1 个接触岛（含全串行）时回退串行路径，避免白建线程。
+    fn solve_velocity_parallel(&mut self) -> bool {
         let nb = self.bodies.len();
         let mut parent: Vec<u32> = (0..nb as u32).collect();
         #[inline]
@@ -2118,13 +2127,16 @@ impl World {
         for v in islands.iter_mut() {
             v.sort_unstable();
         }
+        if islands.len() < 2 {
+            return false;
+        }
         let threads = if self.parallel_threads == 0 {
             std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1)
         } else {
             self.parallel_threads as usize
         }
         .max(1)
-        .min(islands.len().max(1));
+        .min(islands.len());
         let iters = self.velocity_iterations;
         // SAFETY：各 island 的 manifold 集合及所涉刚体互不相交（union-find 保证），
         // 不同线程写互斥的 manifolds 槽位与 bodies 元素；任务按原子游标动态领取。
@@ -2132,6 +2144,9 @@ impl World {
         let man_addr = self.manifolds.as_mut_ptr() as usize;
         let next = core::sync::atomic::AtomicUsize::new(0);
         let islands_ref = &islands;
+        self.parallel_solves += 1;
+        self.parallel_last_islands = islands.len() as u32;
+        self.parallel_last_threads = threads as u32;
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| loop {
@@ -2160,11 +2175,11 @@ impl World {
             }
             self.solve_joints();
         }
+        true
     }
 
     fn solve_position(&mut self) {
-        if self.parallel_enabled && self.manifolds.len() >= 512 {
-            self.solve_position_parallel();
+        if self.parallel_enabled && self.manifolds.len() >= 512 && self.solve_position_parallel() {
             return;
         }
         let mcount = self.manifolds.len();
@@ -2180,7 +2195,7 @@ impl World {
         }
     }
 
-    fn solve_position_parallel(&mut self) {
+    fn solve_position_parallel(&mut self) -> bool {
         let nb = self.bodies.len();
         let mut parent: Vec<u32> = (0..nb as u32).collect();
         #[inline]
@@ -2214,18 +2229,24 @@ impl World {
             merged.entry(root).or_default().push(mi);
         }
         let islands: Vec<Vec<usize>> = merged.into_values().collect();
+        if islands.len() < 2 {
+            return false;
+        }
         let threads = if self.parallel_threads == 0 {
             std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1)
         } else {
             self.parallel_threads as usize
         }
         .max(1)
-        .min(islands.len().max(1));
+        .min(islands.len());
         let iters = self.position_iterations;
         let bodies_addr = self.bodies.as_mut_ptr() as usize;
         let man_addr = self.manifolds.as_mut_ptr() as usize;
         let next = core::sync::atomic::AtomicUsize::new(0);
         let islands_ref = &islands;
+        self.parallel_solves += 1;
+        self.parallel_last_islands = islands.len() as u32;
+        self.parallel_last_threads = threads as u32;
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| loop {
@@ -2245,6 +2266,7 @@ impl World {
                 });
             }
         });
+        true
     }
 
     fn integrate_positions(&mut self, h: f32) {

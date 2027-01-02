@@ -33,10 +33,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Rust debug build with address sanitizer
-        run: |
-          cargo clean
-          RUSTFLAGS="-Z sanitizer=address" cargo build --release || true
+      - name: Install nightly toolchain with rust-src
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Rust tests under AddressSanitizer
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+        run: cargo +nightly test --release -Zbuild-std --target x86_64-unknown-linux-gnu
       - name: C smoke under ASan (release lib)
         run: |
           make core
