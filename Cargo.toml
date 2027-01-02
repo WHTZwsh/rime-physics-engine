@@ -1,6 +1,6 @@
 [package]
 name = "rime"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Rime physics engine - deterministic rigid body physics core"
 license = "MIT"

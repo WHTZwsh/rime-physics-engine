@@ -9,8 +9,8 @@ extern "C" {
 #endif
 
 #define RIME_VERSION_MAJOR 1
-#define RIME_VERSION_MINOR 0
-#define RIME_VERSION_PATCH 1
+#define RIME_VERSION_MINOR 1
+#define RIME_VERSION_PATCH 0
 
 /* C ABI 版本：0.9.x = 9。同一 ABI 版本内导出函数保持向后兼容。 */
 #define RIME_ABI_VERSION 10

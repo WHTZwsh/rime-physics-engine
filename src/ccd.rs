@@ -1,10 +1,13 @@
-use crate::body::Body;
+use crate::assets::{Assets, CompoundPart, HullAsset, MeshAsset};
+use crate::body::{Body, BodyKind};
 use crate::math::{Quat, Vec3};
 use crate::shape::Shape;
 
-/// 连续碰撞检测（CCD）：扫掠球体 against 刚体，返回首次接触时间 t ∈ [0, 1]
-/// 以及从移动球指向目标体的单位法线。用于把子步按 TOI 切分，防止高速隧穿。
 pub fn sweep_sphere(pos: Vec3, radius: f32, disp: Vec3, target: &Body) -> Option<(f32, Vec3)> {
+    sweep_sphere_assets(pos, radius, disp, target, &Assets::default())
+}
+
+pub fn sweep_sphere_assets(pos: Vec3, radius: f32, disp: Vec3, target: &Body, assets: &Assets) -> Option<(f32, Vec3)> {
     if disp.len_sq() <= 1e-14 || !(radius > 0.0) {
         return None;
     }
@@ -17,10 +20,186 @@ pub fn sweep_sphere(pos: Vec3, radius: f32, disp: Vec3, target: &Body) -> Option
         Shape::Cylinder { radius: br, half_height } => {
             sweep_sphere_cylinder(pos, radius, disp, target.pos, target.rot, br, half_height)
         }
-        // 资产形状（凸包 / 网格 / 复合）暂不支持球扫掠目标（见 README 已知限制），
-        // 窄相在逐子步检测中仍然生效（高速体对这些形状请开启较短子步）。
-        Shape::ConvexHull { .. } | Shape::TriangleMesh { .. } | Shape::Compound { .. } => None,
+        Shape::ConvexHull { id, half } => {
+            let hull = assets.hull(id)?;
+            let inv = target.rot.conjugate();
+            let p = inv.rotate(pos - target.pos);
+            let v = inv.rotate(disp);
+            slab_enter(p, v, half.abs() + Vec3::splat(radius))?;
+            let (t, n_local) = first_t_convex(0.0, 1.0, |t| {
+                let (sd, to_hull) = hull_sdf_local(p + v * t, hull);
+                (sd - radius, to_hull)
+            })?;
+            Some((t, target.rot.rotate(n_local).normalized()))
+        }
+        Shape::TriangleMesh { id, half, .. } => {
+            let mesh = assets.mesh(id)?;
+            let inv = target.rot.conjugate();
+            let p = inv.rotate(pos - target.pos);
+            let v = inv.rotate(disp);
+            slab_enter(p, v, half.abs() + Vec3::splat(radius))?;
+            let (t, n_local) = sweep_sphere_mesh_local(p, v, radius, mesh)?;
+            Some((t, target.rot.rotate(n_local).normalized()))
+        }
+        Shape::Compound { id, .. } => {
+            let parts = assets.compound(id)?;
+            sweep_sphere_compound(pos, radius, disp, target, parts, assets)
+        }
     }
+}
+
+fn hull_sdf_local(q: Vec3, hull: &HullAsset) -> (f32, Vec3) {
+    let sup = |d: Vec3| -> Vec3 {
+        let mut best = hull.points[0];
+        let mut bd = best.dot(d);
+        for p in hull.points.iter().skip(1) {
+            let dd = p.dot(d);
+            if dd > bd {
+                bd = dd;
+                best = *p;
+            }
+        }
+        best
+    };
+    let g = crate::gjk::gjk(
+        &|d: Vec3| {
+            let l = d.len();
+            if l > 1e-12 { q + d * (1e-6 / l) } else { q }
+        },
+        &sup,
+    );
+    if !g.intersect && g.distance > 1e-4 {
+        let delta = g.point_b - q;
+        let n = if delta.len_sq() > 1e-12 { delta.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+        (g.distance, n)
+    } else {
+        let mut best = (f32::MAX, Vec3::new(0.0, 1.0, 0.0));
+        for k in 0..14 {
+            let d = crate::world::sample_dir(k);
+            let sp = sup(d);
+            let depth = (sp - q).dot(d);
+            if depth < best.0 {
+                best = (depth, d);
+            }
+        }
+        (-best.0.max(0.0), -best.1)
+    }
+}
+
+fn sweep_sphere_compound(
+    pos: Vec3,
+    radius: f32,
+    disp: Vec3,
+    target: &Body,
+    parts: &[CompoundPart],
+    assets: &Assets,
+) -> Option<(f32, Vec3)> {
+    let mut best: Option<(f32, Vec3)> = None;
+    for part in parts {
+        let wp = target.pos + target.rot.rotate(part.pos);
+        let wr = (target.rot.mul(part.rot)).normalize();
+        let mut pb = Body::new(part.shape, 1.0, wp, wr, BodyKind::Static, 0, 0);
+        pb.update_aabb();
+        if let Some((t, n)) = sweep_sphere_assets(pos, radius, disp, &pb, assets) {
+            if best.map_or(true, |(bt, _)| t < bt) {
+                best = Some((t, n));
+            }
+        }
+    }
+    best
+}
+
+fn sweep_sphere_mesh_local(p: Vec3, v: Vec3, radius: f32, mesh: &MeshAsset) -> Option<(f32, Vec3)> {
+    let r2 = radius * radius;
+    let swept_min = p.min(p + v) - Vec3::splat(radius);
+    let swept_max = p.max(p + v) + Vec3::splat(radius);
+    let mut best: Option<(f32, Vec3)> = None;
+    let mut stack: Vec<u32> = Vec::with_capacity(64);
+    stack.push(0);
+    while let Some(ni) = stack.pop() {
+        let node = mesh.nodes[ni as usize];
+        if node.max.x < swept_min.x || node.min.x > swept_max.x
+            || node.max.y < swept_min.y || node.min.y > swept_max.y
+            || node.max.z < swept_min.z || node.min.z > swept_max.z
+        {
+            continue;
+        }
+        if node.count > 0 {
+            for k in node.start..(node.start + node.count) {
+                let tri = mesh.tris[k as usize];
+                if ((tri[1] - tri[0]).cross(tri[2] - tri[0])).len_sq() < 1e-18 {
+                    continue;
+                }
+                if let Some((t, n)) = first_t_convex(0.0, 1.0, |t| {
+                    let q = p + v * t;
+                    let (closest, _) = crate::world::closest_on_triangle_full(q, tri[0], tri[1], tri[2]);
+                    let delta = closest - q;
+                    let d2 = delta.len_sq();
+                    let n = if d2 > 1e-12 { delta * (1.0 / d2.sqrt()) } else { Vec3::new(0.0, 1.0, 0.0) };
+                    (d2 - r2, n)
+                }) {
+                    if best.map_or(true, |(bt, _)| t < bt) {
+                        best = Some((t, n));
+                        if t <= 1e-6 {
+                            return best;
+                        }
+                    }
+                }
+            }
+        } else {
+            stack.push(node.left);
+            stack.push(node.right);
+        }
+    }
+    best
+}
+
+fn first_t_convex<F>(lo0: f32, hi0: f32, f: F) -> Option<(f32, Vec3)>
+where
+    F: Fn(f32) -> (f32, Vec3),
+{
+    let (v0, n0) = f(lo0);
+    if v0 <= 0.0 {
+        return Some((lo0, n0));
+    }
+    let phi = 0.61803398875f32;
+    let mut a = lo0;
+    let mut b = hi0;
+    let mut c = b - phi * (b - a);
+    let mut d = a + phi * (b - a);
+    let mut fc = f(c).0;
+    let mut fd = f(d).0;
+    for _ in 0..44 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - phi * (b - a);
+            fc = f(c).0;
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + phi * (b - a);
+            fd = f(d).0;
+        }
+    }
+    let t_min = 0.5 * (a + b);
+    if f(t_min).0 > 0.0 {
+        return None;
+    }
+    let mut lo = lo0;
+    let mut hi = t_min;
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if f(mid).0 <= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let (_, n) = f(hi);
+    Some((hi, if n.len_sq() > 1e-12 { n.normalized() } else { Vec3::new(0.0, 1.0, 0.0) }))
 }
 
 /// 圆柱有符号距离（局部坐标）。

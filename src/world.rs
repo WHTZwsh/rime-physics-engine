@@ -1,6 +1,6 @@
 use crate::assets::{Assets, CompoundPart};
 use crate::body::{Body, BodyKind};
-use crate::ccd::sweep_sphere;
+use crate::ccd::sweep_sphere_assets;
 use crate::collide::{collide, Manifold};
 use crate::joint::{
     prepare_hinge, prepare_joint, prepare_rigid_joint, prepare_slider, solve_joint,
@@ -1267,7 +1267,6 @@ impl World {
             let rad = Vec3::splat(radius);
             let swept_min = a.pos.min(a.pos + disp) - rad;
             let swept_max = a.pos.max(a.pos + disp) + rad;
-            let _ = (swept_min, swept_max);
             for (j, b) in self.bodies.iter().enumerate() {
                 if i == j || !b.alive {
                     continue;
@@ -1275,10 +1274,13 @@ impl World {
                 if !Self::pair_allowed(a, b) {
                     continue;
                 }
-                if false {
+                if swept_max.x < b.aabb_min.x || swept_min.x > b.aabb_max.x
+                    || swept_max.y < b.aabb_min.y || swept_min.y > b.aabb_max.y
+                    || swept_max.z < b.aabb_min.z || swept_min.z > b.aabb_max.z
+                {
                     continue;
                 }
-                if let Some((t, _)) = sweep_sphere(a.pos, radius, disp, b) {
+                if let Some((t, _)) = sweep_sphere_assets(a.pos, radius, disp, b, &self.assets) {
                     if t > 1e-4 && t < 1.0 {
                         let secs = t * h;
                         if secs < best {
@@ -3352,7 +3354,7 @@ pub(crate) fn shape_sdf_at(shape: &Shape, pos: Vec3, rot: Quat, assets: &Assets,
     }
 }
 
-fn sample_dir(k: usize) -> Vec3 {
+pub(crate) fn sample_dir(k: usize) -> Vec3 {
     const DIRS: [Vec3; 14] = [
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::new(-1.0, 0.0, 0.0),

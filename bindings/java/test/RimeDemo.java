@@ -122,8 +122,8 @@ public final class RimeDemo {
             if (w.abiVersion() != 10) {
                 throw new AssertionError("abi version mismatch");
             }
-            if (!RimeWorld.version().startsWith("1.0")) {
-                throw new AssertionError("version should be 1.0.x: " + RimeWorld.version());
+            if (!RimeWorld.version().startsWith("1.")) {
+                throw new AssertionError("version should be 1.x: " + RimeWorld.version());
             }
             w.addBox(20f, 0.5f, 20f, 1000f, 0f, -0.5f, 0f, RimeWorld.STATIC);
             // 锚点初始对齐（避免给关节注入持续的位置/角度应力）
